@@ -1,0 +1,37 @@
+{
+  "default_dataset": "debug.csv",
+  "analyses": {
+    "TTestIndependentSamples": {
+      "options": {
+        "dependent": ["contNormal", "contGamma"],
+        "group": "contBinom"
+      }
+    },
+    "TTestPairedSamples": {
+      "options": {
+        "pairs": [["contNormal", "contGamma"]]
+      }
+    },
+    "TTestOneSample": {
+      "options": {
+        "dependent": ["contNormal", "contGamma"]
+      }
+    },
+    "TTestBayesianIndependentSamples": {
+      "options": {
+        "dependent": ["contNormal"],
+        "group": "contBinom"
+      }
+    },
+    "TTestBayesianPairedSamples": {
+      "options": {
+        "pairs": [["contNormal", "contGamma"]]
+      }
+    },
+    "TTestBayesianOneSample": {
+      "options": {
+        "dependent": ["contNormal"]
+      }
+    }
+  }
+}

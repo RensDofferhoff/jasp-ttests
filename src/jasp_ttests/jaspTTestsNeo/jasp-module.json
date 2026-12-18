@@ -1,0 +1,23 @@
+{
+  "manifest_version": 1,
+  "name": "jaspTTestsNeo",
+  "title": "T-Tests (NEO)",
+  "version": "0.1.0",
+  "runtime": "python",
+  "package": "jasp_ttests",
+  "protocol_version": 1,
+  "ui_api": 1,
+  "author": "JASP Team",
+  "maintainer": "JASP Team <info@jasp-stats.org>",
+  "website": "jasp-stats.org",
+  "license": "GPL (>= 2)",
+  "description": "Classical and Bayesian Independent Samples, Paired Samples, and One Sample T-Tests powered by NEO Python SDK, jasp-graphs, and jaspbayes-rs.",
+  "analyses": [
+    "TTestIndependentSamples",
+    "TTestPairedSamples",
+    "TTestOneSample",
+    "TTestBayesianIndependentSamples",
+    "TTestBayesianPairedSamples",
+    "TTestBayesianOneSample"
+  ]
+}
