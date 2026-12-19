@@ -150,8 +150,7 @@ def compute_bayesian_paired_student(
     )
 
 
-@jasp.step(cache="always")
-def compute_bayesian_paired_wilcoxon(
+def _compute_bayesian_paired_wilcoxon_impl(
     sub: jasp.DatasetView,
     summary: PairSummary,
     prior_scale: float,
@@ -193,6 +192,23 @@ def compute_bayesian_paired_wilcoxon(
         median=float(res["median"]),
         ci_lower=float(res["ci_lower"]),
         ci_upper=float(res["ci_upper"]),
+    )
+
+
+@jasp.step(cache="always")
+def compute_bayesian_paired_wilcoxon(
+    sub: jasp.DatasetView,
+    summary: PairSummary,
+    prior_scale: float,
+    alternative: Alternative,
+    n_samples: int,
+    n_chains: int,
+    seed: int,
+    listwise_vars: list[str] | None = None,
+) -> BayesTTestResult:
+    """Seeded Gibbs sampler for Bayesian Wilcoxon signed-rank paired test."""
+    return _compute_bayesian_paired_wilcoxon_impl(
+        sub, summary, prior_scale, alternative, n_samples, n_chains, seed, listwise_vars
     )
 
 
@@ -290,7 +306,7 @@ def ttest_bayesian_paired(
 
     all_cols = _unique_pair_cols(opts.pairs)
     use_listwise = opts.na_action == "listwise" and len(opts.pairs) > 1
-    listwise_vars = all_cols if use_listwise else None
+    listwise_vars = sorted(set(all_cols)) if use_listwise else None
     full_sub = data.select(all_cols) if use_listwise else None
 
     main_title = (
@@ -394,7 +410,7 @@ def ttest_bayesian_paired(
                     opts.alternative,
                     opts.wilcoxon_samples,
                     opts.wilcoxon_chains,
-                    opts.seed,
+                    (opts.seed if opts.set_seed else 1),
                     listwise_vars,
                 )
                 rows.append(

@@ -150,8 +150,7 @@ def compute_bayesian_one_sample_student(
     )
 
 
-@jasp.step(cache="always")
-def compute_bayesian_one_sample_wilcoxon(
+def _compute_bayesian_one_sample_wilcoxon_impl(
     sub: jasp.DatasetView,
     summary: OneSampleSummary,
     test_value: float,
@@ -195,6 +194,32 @@ def compute_bayesian_one_sample_wilcoxon(
         median=float(res["median"]),
         ci_lower=float(res["ci_lower"]),
         ci_upper=float(res["ci_upper"]),
+    )
+
+
+@jasp.step(cache="always")
+def compute_bayesian_one_sample_wilcoxon(
+    sub: jasp.DatasetView,
+    summary: OneSampleSummary,
+    test_value: float,
+    prior_scale: float,
+    alternative: Alternative,
+    n_samples: int,
+    n_chains: int,
+    seed: int,
+    listwise_vars: list[str] | None = None,
+) -> BayesTTestResult:
+    """Seeded Gibbs sampler for Bayesian One-Sample Wilcoxon signed-rank test."""
+    return _compute_bayesian_one_sample_wilcoxon_impl(
+        sub,
+        summary,
+        test_value,
+        prior_scale,
+        alternative,
+        n_samples,
+        n_chains,
+        seed,
+        listwise_vars,
     )
 
 
@@ -289,7 +314,7 @@ def ttest_bayesian_one_sample(
     supports_default_plots = opts.test_type == "student" and opts.prior_type == "default"
 
     use_listwise = opts.na_action == "listwise" and len(opts.dependent) > 1
-    listwise_vars = list(opts.dependent) if use_listwise else None
+    listwise_vars = sorted(set(opts.dependent)) if use_listwise else None
     full_sub = data.select(opts.dependent) if use_listwise else None
 
     main_title = (
@@ -408,7 +433,7 @@ def ttest_bayesian_one_sample(
                     opts.alternative,
                     opts.wilcoxon_samples,
                     opts.wilcoxon_chains,
-                    opts.seed,
+                    (opts.seed if opts.set_seed else 1),
                     listwise_vars,
                 )
                 rows.append(

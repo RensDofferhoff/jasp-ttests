@@ -175,8 +175,7 @@ def compute_bayesian_student(
     )
 
 
-@jasp.step(cache="always")
-def compute_bayesian_wilcoxon(
+def _compute_bayesian_wilcoxon_impl(
     sub: jasp.DatasetView,
     split: GroupSplit,
     prior_scale: float,
@@ -186,7 +185,7 @@ def compute_bayesian_wilcoxon(
     seed: int,
     listwise_vars: list[str] | None = None,
 ) -> BayesTTestResult:
-    """Seeded Gibbs sampler — `cache="always"` freezes the exact MCMC draw in CAS."""
+    """Seeded Gibbs sampler for Bayesian Mann-Whitney."""
     total_n = split.n1 + split.n2
     max_wilcoxon_n = 50_000
     if total_n > max_wilcoxon_n:
@@ -223,42 +222,26 @@ def compute_bayesian_wilcoxon(
     )
 
 
-@jasp.step
-def compute_posterior_curve(
-    t_stat: float,
-    n1: int,
-    n2: int,
-    prior_type: PriorType,
-    prior_location: float,
+@jasp.step(cache="always")
+def compute_bayesian_wilcoxon(
+    sub: jasp.DatasetView,
+    split: GroupSplit,
     prior_scale: float,
-    prior_df: float,
     alternative: Alternative,
-    ci_level: float = 0.95,
-) -> PosteriorCurveData:
-    """Compute prior & posterior densities + median & CrI for 2-sample Bayesian t-test."""
-    return compute_posterior_curve_generic.__wrapped__(
-        t_stat,
-        n1,
-        n2,
-        prior_type,
-        prior_location,
-        prior_scale,
-        prior_df,
-        alternative,
-        ci_level,
+    n_samples: int,
+    n_chains: int,
+    seed: int,
+    listwise_vars: list[str] | None = None,
+) -> BayesTTestResult:
+    """Seeded Gibbs sampler — `cache="always"` freezes the exact MCMC draw in CAS."""
+    return _compute_bayesian_wilcoxon_impl(
+        sub, split, prior_scale, alternative, n_samples, n_chains, seed, listwise_vars
     )
 
 
-@jasp.step
-def compute_robustness_curve(
-    t_stat: float,
-    n1: int,
-    n2: int,
-    alternative: Alternative,
-    user_rscale: float,
-) -> pl.DataFrame:
-    """Sweep Cauchy prior width r in [0.05, max(1.5, user_rscale)] using parallel Rust `jaspbayes_rs`."""
-    return compute_robustness_curve_generic.__wrapped__(t_stat, n1, n2, alternative, user_rscale)
+# Backwards-compatible aliases pointing straight at shared generic @jasp.step functions.
+compute_posterior_curve = compute_posterior_curve_generic
+compute_robustness_curve = compute_robustness_curve_generic
 
 
 @jasp.step
@@ -396,7 +379,7 @@ def ttest_bayesian_independent(
     supports_default_plots = opts.test_type == "student" and opts.prior_type == "default"
 
     use_listwise = opts.na_action == "listwise" and len(opts.dependent) > 1
-    listwise_vars = list(opts.dependent) if use_listwise else None
+    listwise_vars = sorted(set(opts.dependent)) if use_listwise else None
     full_sub = data.select([*opts.dependent, opts.group]) if use_listwise else None
 
     def _per_var_error(v_sub: jasp.DatasetView, v_name: str, disp_v: str) -> tuple[GroupSplit | None, str | None]:
@@ -511,7 +494,7 @@ def ttest_bayesian_independent(
                     opts.alternative,
                     opts.wilcoxon_samples,
                     opts.wilcoxon_chains,
-                    opts.seed,
+                    (opts.seed if opts.set_seed else 1),
                     listwise_vars,
                 )
                 rows.append(
@@ -650,7 +633,7 @@ def ttest_bayesian_independent(
                     ci_level=opts.prior_and_posterior_plot_ci_level,
                 )
             else:
-                post = compute_posterior_curve(
+                post = compute_posterior_curve_generic(
                     res.stat,
                     split.n1,
                     split.n2,
@@ -691,7 +674,7 @@ def ttest_bayesian_independent(
     if supports_default_plots and opts.bf_robustness_plot:
         for _, split, res in computed:
             disp_var = data.display_name(split.var)
-            curve = compute_robustness_curve(
+            curve = compute_robustness_curve_generic(
                 res.stat, split.n1, split.n2, opts.alternative, opts.prior_scale
             )
             chart = jg.bf_robustness(

@@ -419,13 +419,10 @@ def fit_mann_whitney(
     group: str,
     alternative: Alternative,
     mean_ci_level: float = 0.95,
-    es_ci_level: float = 0.95,
     listwise_vars: list[str] | None = None,
 ) -> TTestStat:
-    split, x, y = extract_two_groups(sub, var, group, listwise_vars=listwise_vars)
-    mw = mann_whitney_u_test(
-        x, y, mean_ci_level, alternative, effect_size_ci_level=es_ci_level
-    )
+    _, x, y = extract_two_groups(sub, var, group, listwise_vars=listwise_vars)
+    mw = mann_whitney_u_test(x, y, mean_ci_level, alternative)
     return TTestStat(
         test="Mann-Whitney",
         stat=float(mw["u_stat"]),
@@ -437,8 +434,8 @@ def fit_mann_whitney(
         ci_hi=mw["ci_hi"],
         cohen_d=float(mw["r_rb"]),
         se_effect=float(mw["effect_size_se"]),
-        es_ci_lo=mw["ci_r_lo"],
-        es_ci_hi=mw["ci_r_hi"],
+        es_ci_lo=None,
+        es_ci_hi=None,
     )
 
 
@@ -631,7 +628,7 @@ def ttest_independent(data: jasp.Dataset, opts: TTestIndependentOptions) -> jasp
         return report
 
     use_listwise = opts.na_action == "listwise" and len(opts.dependent) > 1
-    listwise_vars = list(opts.dependent) if use_listwise else None
+    listwise_vars = sorted(set(opts.dependent)) if use_listwise else None
     full_sub = data.select([*opts.dependent, opts.group]) if use_listwise else None
 
     disp_group = data.display_name(opts.group)
@@ -841,16 +838,23 @@ def ttest_independent(data: jasp.Dataset, opts: TTestIndependentOptions) -> jasp
                 )
             )
         if opts.mann_whitney:
+            mw_res = fit_mann_whitney(
+                var_sub,
+                var,
+                opts.group,
+                opts.alternative,
+                opts.mean_difference_ci_level,
+                listwise_vars,
+            )
+            _, rb_lo, rb_hi = rank_biserial_se_and_ci(
+                mw_res.cohen_d,
+                split.n1,
+                split.n2,
+                opts.effect_size_ci_level,
+                opts.alternative,
+            )
             tests_to_run.append(
-                fit_mann_whitney(
-                    var_sub,
-                    var,
-                    opts.group,
-                    opts.alternative,
-                    opts.mean_difference_ci_level,
-                    opts.effect_size_ci_level,
-                    listwise_vars,
-                )
+                mw_res.model_copy(update={"es_ci_lo": rb_lo, "es_ci_hi": rb_hi})
             )
 
         for t_res in tests_to_run:

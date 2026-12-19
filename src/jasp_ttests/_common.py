@@ -546,6 +546,7 @@ def wilcoxon_signed_rank_test(
             "effect_size_se": float("nan"),
             "ci_r_lo": None,
             "ci_r_hi": None,
+            "nd": 0,
         }
 
     abs_nz = np.abs(d_nz)
@@ -590,6 +591,7 @@ def wilcoxon_signed_rank_test(
         "effect_size_se": math.tanh(r_se) if math.isfinite(r_se) else float("nan"),
         "ci_r_lo": ci_r_lo,
         "ci_r_hi": ci_r_hi,
+        "nd": int(nd),
     }
 
 

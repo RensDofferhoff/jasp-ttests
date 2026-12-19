@@ -143,6 +143,7 @@ class PairedStat(BaseModel):
     se_effect: float | None = None
     es_ci_lo: float | None = None
     es_ci_hi: float | None = None
+    nd: int | None = None
 
 
 class NormalityResult(BaseModel):
@@ -334,13 +335,10 @@ def fit_paired_wilcoxon(
     v2: str,
     alternative: Alternative,
     ci_level: float = 0.95,
-    effect_size_ci_level: float = 0.95,
     listwise_vars: list[str] | None = None,
 ) -> PairedStat:
     _, x, y, diff = extract_pair_arrays(sub, v1, v2, listwise_vars=listwise_vars)
-    wk = wilcoxon_signed_rank_test(
-        diff, ci_level, alternative, effect_size_ci_level=effect_size_ci_level
-    )
+    wk = wilcoxon_signed_rank_test(diff, ci_level, alternative)
     return PairedStat(
         test="Wilcoxon",
         stat=float(wk["v_stat"]),
@@ -353,8 +351,9 @@ def fit_paired_wilcoxon(
         ci_hi=wk["ci_hi"],
         effect_size=float(wk["r_rb"]),
         se_effect=float(wk["effect_size_se"]),
-        es_ci_lo=wk["ci_r_lo"],
-        es_ci_hi=wk["ci_r_hi"],
+        es_ci_lo=None,
+        es_ci_hi=None,
+        nd=int(wk["nd"]),
     )
 
 
@@ -497,7 +496,7 @@ def ttest_paired(data: jasp.Dataset, opts: TTestPairedOptions) -> jasp.Report:
 
     all_cols = _unique_pair_cols(opts.pairs)
     use_listwise = opts.na_action == "listwise" and len(opts.pairs) > 1
-    listwise_vars = all_cols if use_listwise else None
+    listwise_vars = sorted(set(all_cols)) if use_listwise else None
     full_sub = data.select(all_cols) if use_listwise else None
 
     main_rows: list[dict[str, Any]] = []
@@ -648,17 +647,26 @@ def ttest_paired(data: jasp.Dataset, opts: TTestPairedOptions) -> jasp.Report:
                 )
             )
         if opts.wilcoxon:
-            tests_out.append(
-                fit_paired_wilcoxon(
-                    pair_sub,
-                    v1,
-                    v2,
-                    opts.alternative,
-                    opts.mean_difference_ci_level,
-                    opts.effect_size_ci_level,
-                    listwise_vars,
-                )
+            w_res = fit_paired_wilcoxon(
+                pair_sub,
+                v1,
+                v2,
+                opts.alternative,
+                opts.mean_difference_ci_level,
+                listwise_vars,
             )
+            if w_res.nd and w_res.effect_size is not None:
+                _, ci_r_lo, ci_r_hi = rank_biserial_se_and_ci(
+                    w_res.effect_size,
+                    w_res.nd,
+                    None,
+                    opts.effect_size_ci_level,
+                    opts.alternative,
+                )
+                w_res = w_res.model_copy(
+                    update={"es_ci_lo": ci_r_lo, "es_ci_hi": ci_r_hi}
+                )
+            tests_out.append(w_res)
 
         for res in tests_out:
             row: dict[str, Any] = {
