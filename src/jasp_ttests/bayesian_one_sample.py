@@ -620,17 +620,25 @@ def ttest_bayesian_one_sample(
                 seq_ultra = compute_one_sample_sequential_curve(
                     var_sub, s.var, opts.test_value, math.sqrt(2.0), opts.alternative, listwise_vars
                 )
-                chart = build_sequential_robustness_chart(
+                rob_curves: dict[str, dict[str, Any]] = {
+                    "Wide (r = 1)": {
+                        "n": seq_wide["n"].to_list(),
+                        "bf10": seq_wide["bf10"].to_list(),
+                        "log_bf10": seq_wide["log_bf10"].to_list(),
+                    },
+                    "Ultrawide (r = √2)": {
+                        "n": seq_ultra["n"].to_list(),
+                        "bf10": seq_ultra["bf10"].to_list(),
+                        "log_bf10": seq_ultra["log_bf10"].to_list(),
+                    },
+                }
+                chart = jg.bf_sequential(
                     seq["n"].to_numpy(),
                     seq["bf10"].to_numpy(),
-                    seq["log_bf10"].to_numpy(),
-                    seq_wide["bf10"].to_numpy(),
-                    seq_wide["log_bf10"].to_numpy(),
-                    seq_ultra["bf10"].to_numpy(),
-                    seq_ultra["log_bf10"].to_numpy(),
-                    user_rscale=opts.prior_scale,
+                    log_bf10=seq["log_bf10"].to_numpy() if "log_bf10" in seq.columns else None,
                     hypothesis=opts.alternative,
                     bf_type=opts.bf_type,
+                    robustness_curves=rob_curves,
                     width=480,
                     height=320,
                 )
@@ -665,7 +673,7 @@ def ttest_bayesian_one_sample(
                 ci_level=opts.descriptives_plot_ci_level,
                 test_value=opts.test_value,
                 connect_groups=False,
-                width=400,
+                width=420,
                 height=300,
             )
             report.plot(
@@ -673,7 +681,7 @@ def ttest_bayesian_one_sample(
                 f"Descriptives Plot — {disp_var}",
                 chart,
                 caption=caption,
-                width=400,
+                width=420,
                 height=300,
             )
 
@@ -691,7 +699,7 @@ def ttest_bayesian_one_sample(
                 ci_level=opts.bar_plot_ci_level,
                 fix_zero=opts.bar_plot_y_axis_fixed_to_zero,
                 test_value=opts.test_value,
-                width=400,
+                width=420,
                 height=300,
             )
             report.plot(
@@ -699,7 +707,7 @@ def ttest_bayesian_one_sample(
                 f"Bar Plot — {disp_var}",
                 chart,
                 caption=caption,
-                width=400,
+                width=420,
                 height=300,
             )
 
@@ -730,10 +738,10 @@ def ttest_bayesian_one_sample(
                         value_label=disp_var,
                         horizontal=opts.raincloud_horizontal,
                         width=480,
-                        height=300,
+                        height=320,
                     ),
                     width=480,
-                    height=300,
+                    height=320,
                 )
 
     return report

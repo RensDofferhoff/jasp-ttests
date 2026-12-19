@@ -334,7 +334,7 @@ def _one_sample_descriptives_chart(
     crit = float(stats.t.ppf(0.5 + 0.5 * ci_level, df=max(summary.n - 1, 1)))
     half = crit * summary.se
     ci_pct = int(round(ci_level * 100))
-    base = jg.descriptives_interval(
+    return jg.descriptives_interval(
         groups=[lbl_var],
         estimates=[summary.mean],
         ci_lower=[summary.mean - half],
@@ -343,19 +343,10 @@ def _one_sample_descriptives_chart(
         value_label=lbl_var,
         interval_label=f"{ci_pct}% CI",
         connect_groups=False,
-        width=400,
+        reference_value=float(test_value),
+        width=420,
         height=300,
     )
-    ref_df = pl.DataFrame({"y": [float(test_value)], "label": [f"Test value = {test_value:g}"]})
-    ref_rule = (
-        alt.Chart(ref_df)
-        .mark_rule(strokeDash=[5, 4], strokeWidth=1.5, opacity=0.75)
-        .encode(
-            y="y:Q",
-            tooltip=[alt.Tooltip("label:N", title="Reference")],
-        )
-    )
-    return alt.layer(base, ref_rule).properties(width=400, height=300)
 
 
 def _one_sample_bar_chart(
@@ -370,12 +361,12 @@ def _one_sample_bar_chart(
     lbl_var = disp_var or summary.var
     if error_type == "se":
         half = summary.se
-        lbl = "± SE"
+        lbl = "SE"
     else:
         crit = float(stats.t.ppf(0.5 + 0.5 * ci_level, df=max(summary.n - 1, 1)))
         half = crit * summary.se
         lbl = f"{int(round(ci_level * 100))}% CI"
-    base = jg.bar_plot(
+    return jg.bar_plot(
         groups=[lbl_var],
         estimates=[summary.mean],
         ci_lower=[summary.mean - half],
@@ -384,19 +375,10 @@ def _one_sample_bar_chart(
         value_label=lbl_var,
         interval_label=lbl,
         fix_zero=fix_zero,
-        width=400,
+        reference_value=float(test_value),
+        width=420,
         height=300,
     )
-    ref_df = pl.DataFrame({"y": [float(test_value)], "label": [f"Test value = {test_value:g}"]})
-    ref_rule = (
-        alt.Chart(ref_df)
-        .mark_rule(strokeDash=[5, 4], strokeWidth=1.5, opacity=0.75)
-        .encode(
-            y="y:Q",
-            tooltip=[alt.Tooltip("label:N", title="Reference")],
-        )
-    )
-    return alt.layer(base, ref_rule).properties(width=400, height=300)
 
 
 @jasp.analysis("TTestOneSample")
@@ -820,7 +802,7 @@ def ttest_one_sample(data: jasp.Dataset, opts: TTestOneSampleOptions) -> jasp.Re
                 _one_sample_descriptives_chart(
                     s, opts.test_value, opts.descriptives_plot_ci_level, disp_var=disp_var
                 ),
-                width=400,
+                width=420,
                 height=300,
             )
 
@@ -838,7 +820,7 @@ def ttest_one_sample(data: jasp.Dataset, opts: TTestOneSampleOptions) -> jasp.Re
                     test_value=opts.test_value,
                     disp_var=disp_var,
                 ),
-                width=400,
+                width=420,
                 height=300,
             )
 
@@ -865,11 +847,11 @@ def ttest_one_sample(data: jasp.Dataset, opts: TTestOneSampleOptions) -> jasp.Re
                         vals - s.mean,
                         row_ids=rids,
                         ci_level=opts.qq_plot_ci_level if opts.qq_plot_ci else None,
-                        width=420,
-                        height=300,
+                        width=440,
+                        height=320,
                     ),
-                    width=420,
-                    height=300,
+                    width=440,
+                    height=320,
                 )
 
     if opts.raincloud_plot:
@@ -899,10 +881,10 @@ def ttest_one_sample(data: jasp.Dataset, opts: TTestOneSampleOptions) -> jasp.Re
                         value_label=disp_var,
                         horizontal=opts.raincloud_horizontal,
                         width=480,
-                        height=300,
+                        height=320,
                     ),
                     width=480,
-                    height=300,
+                    height=320,
                 )
 
     return report

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Literal
+from typing import Any, Literal, Sequence
 
 import altair as alt
 import numpy as np
@@ -780,27 +780,19 @@ def build_bayesian_group_descriptives_chart(
     ci_lo = [float(s["ci_lower"]) if s["ci_lower"] is not None else float("nan") for s in summaries]
     ci_hi = [float(s["ci_upper"]) if s["ci_upper"] is not None else float("nan") for s in summaries]
     ci_pct = int(round(ci_level * 100))
-    base = jg.descriptives_interval(
+    chart: Any = jg.descriptives_interval(
         groups=groups,
         estimates=estimates,
         ci_lower=ci_lo,
         ci_upper=ci_hi,
         group_label=group_label,
         value_label=value_label,
-        interval_label=f"Mean ± {ci_pct}% CI",
+        interval_label=f"{ci_pct}% CrI",
         connect_groups=connect_groups,
+        reference_value=float(test_value) if test_value is not None else None,
         width=width,
         height=height,
     )
-    chart: Any = base
-    if test_value is not None:
-        ref_df = pl.DataFrame({"y": [float(test_value)], "label": [f"Test value = {test_value:g}"]})
-        ref_rule = (
-            alt.Chart(ref_df)
-            .mark_rule(strokeDash=[5, 4], strokeWidth=1.5, opacity=0.75)
-            .encode(y="y:Q", tooltip=[alt.Tooltip("label:N", title="Reference")])
-        )
-        chart = alt.layer(base, ref_rule).properties(width=width, height=height)
     caption = (
         "Credible intervals are unavailable for measures with zero variance."
         if has_zero_var
@@ -826,11 +818,11 @@ def build_bayesian_group_bar_chart(
     estimates = [float(s["median"]) for s in summaries]  # type: ignore[arg-type]
     if error_type == "se":
         lo_key, hi_key = "ci_lower_se", "ci_upper_se"
-        lbl = "± 1 SE"
+        lbl = "SE"
         caption: str | None = None
     else:
         lo_key, hi_key = "ci_lower", "ci_upper"
-        lbl = f"{int(round(ci_level * 100))}% CI"
+        lbl = f"{int(round(ci_level * 100))}% CrI"
         has_zero_var = any(
             (s["ci_lower"] is None or s["ci_upper"] is None) and math.isfinite(float(s["median"]))  # type: ignore[arg-type]
             for s in summaries
@@ -842,7 +834,7 @@ def build_bayesian_group_bar_chart(
         )
     ci_lo = [float(s[lo_key]) if s[lo_key] is not None else float("nan") for s in summaries]
     ci_hi = [float(s[hi_key]) if s[hi_key] is not None else float("nan") for s in summaries]
-    base = jg.bar_plot(
+    chart: Any = jg.bar_plot(
         groups=groups,
         estimates=estimates,
         ci_lower=ci_lo,
@@ -851,18 +843,10 @@ def build_bayesian_group_bar_chart(
         value_label=value_label,
         interval_label=lbl,
         fix_zero=fix_zero,
+        reference_value=float(test_value) if test_value is not None else None,
         width=width,
         height=height,
     )
-    chart: Any = base
-    if test_value is not None:
-        ref_df = pl.DataFrame({"y": [float(test_value)], "label": [f"Test value = {test_value:g}"]})
-        ref_rule = (
-            alt.Chart(ref_df)
-            .mark_rule(strokeDash=[5, 4], strokeWidth=1.5, opacity=0.75)
-            .encode(y="y:Q", tooltip=[alt.Tooltip("label:N", title="Reference")])
-        )
-        chart = alt.layer(base, ref_rule).properties(width=width, height=height)
     return chart, caption
 
 
@@ -966,6 +950,36 @@ def coerce_bayesian_prior_fields(data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _prior_density_vec(
+    delta: np.ndarray,
+    prior_type: PriorType,
+    prior_location: float,
+    prior_scale: float,
+    prior_df: float,
+    alternative: Alternative,
+) -> np.ndarray:
+    if prior_type in ("default", "cauchy"):
+        loc = 0.0 if prior_type == "default" else float(prior_location)
+        dist = stats.cauchy(loc=loc, scale=max(float(prior_scale), 1e-6))
+    elif prior_type == "t":
+        dist = stats.t(
+            df=max(float(prior_df), 1e-6),
+            loc=float(prior_location),
+            scale=max(float(prior_scale), 1e-6),
+        )
+    else:
+        dist = stats.norm(loc=float(prior_location), scale=max(float(prior_scale), 1e-6))
+
+    d = np.asarray(dist.pdf(delta), dtype=np.float64)
+    if alternative == "greater":
+        mass = max(1e-15, 1.0 - float(dist.cdf(0.0)))
+        d = np.where(delta < 0.0, 0.0, d / mass)
+    elif alternative == "less":
+        mass = max(1e-15, float(dist.cdf(0.0)))
+        d = np.where(delta > 0.0, 0.0, d / mass)
+    return np.where(np.isfinite(d) & (d >= 0.0), d, 0.0)
+
+
 @jasp.step
 def compute_posterior_curve_generic(
     t_stat: float,
@@ -1003,13 +1017,49 @@ def compute_posterior_curve_generic(
             ci_level=ci_level,
             n_points=200,
         )
+    rs_x = np.asarray(res["x"], dtype=np.float64)
+    rs_post = np.asarray(res["posterior_density"], dtype=np.float64)
+    med = float(res["median"])
+    ci_lo = float(res["ci_lower"])
+    ci_hi = float(res["ci_upper"])
+
+    # Canonical display bounds shared with R `jaspTTestsNg` (.compute_student_prior_posterior)
+    ci_span = max(ci_hi - ci_lo, 0.1) if (math.isfinite(ci_lo) and math.isfinite(ci_hi)) else 0.5
+    if prior_type == "default":
+        pr_lo, pr_hi = -2.5, 2.5
+    else:
+        pr_lo = min(-2.5, float(prior_location) - 2.0 * float(prior_scale))
+        pr_hi = max(2.5, float(prior_location) + 2.0 * float(prior_scale))
+    lo_x = min(pr_lo, ci_lo - 1.5 * ci_span) if math.isfinite(ci_lo) else pr_lo
+    hi_x = max(pr_hi, ci_hi + 1.5 * ci_span) if math.isfinite(ci_hi) else pr_hi
+    if alternative == "greater":
+        lo_x = 0.0
+    elif alternative == "less":
+        hi_x = 0.0
+
+    pts: list[np.ndarray] = [np.array([lo_x, hi_x], dtype=np.float64)]
+    if lo_x < 0.0 < hi_x:
+        pts.append(np.array([0.0], dtype=np.float64))
+    inner = rs_x[(rs_x >= lo_x) & (rs_x <= hi_x)]
+    if inner.size > 0:
+        pts.append(inner)
+    if rs_x.size > 0 and lo_x < rs_x[0] - 1e-9:
+        pts.append(np.linspace(lo_x, float(rs_x[0]), 60))
+    if rs_x.size > 0 and hi_x > rs_x[-1] + 1e-9:
+        pts.append(np.linspace(float(rs_x[-1]), hi_x, 60))
+    x_out = np.unique(np.concatenate(pts))
+    prior_out = _prior_density_vec(
+        x_out, prior_type, prior_location, prior_scale, prior_df, alternative
+    )
+    post_out = np.interp(x_out, rs_x, rs_post, left=0.0, right=0.0) if rs_x.size > 0 else np.zeros_like(x_out)
+
     return PosteriorCurveData(
-        x=[float(v) for v in res["x"]],
-        prior_density=[float(v) for v in res["prior_density"]],
-        posterior_density=[float(v) for v in res["posterior_density"]],
-        median=float(res["median"]),
-        ci_lower=float(res["ci_lower"]),
-        ci_upper=float(res["ci_upper"]),
+        x=[float(v) for v in x_out.tolist()],
+        prior_density=[float(v) for v in prior_out.tolist()],
+        posterior_density=[float(v) for v in post_out.tolist()],
+        median=med,
+        ci_lower=ci_lo,
+        ci_upper=ci_hi,
         prior_at_zero=float(res["prior_at_zero"]),
         posterior_at_zero=float(res["posterior_at_zero"]),
     )
@@ -1148,102 +1198,31 @@ def build_sequential_robustness_chart(
     width: int = 480,
     height: int = 320,
 ) -> alt.LayerChart | alt.VConcatChart:
-    """Sequential analysis plot with User, Wide (r=1), Ultrawide (r=sqrt(2)), Jeffreys bands, and pizza wheel."""
-    series = [
-        (f"User (r = {user_rscale:.3f})", user_bf10, user_log_bf10),
-        ("Wide (r = 1)", wide_bf10, wide_log_bf10),
-        ("Ultrawide (r = √2)", ultrawide_bf10, ultrawide_log_bf10),
-    ]
-    plot_bf_type: jg.BFType = bf_type
-    all_y: list[float] = []
-    for _, bf_a, lbf_a in series:
-        for b, lb in zip(bf_a.tolist(), lbf_a.tolist()):
-            all_y.append(jg.bf_display_value(float(b), plot_bf_type, log_bf10=float(lb)))
-    if plot_bf_type != "LogBF10" and any((not math.isfinite(y)) or y <= 0.0 for y in all_y):
-        plot_bf_type = "LogBF10"
-
-    rows: list[dict[str, Any]] = []
-    for lbl, bf_a, lbf_a in series:
-        for ni, b, lb in zip(n.tolist(), bf_a.tolist(), lbf_a.tolist()):
-            yv = jg.bf_display_value(float(b), plot_bf_type, log_bf10=float(lb))
-            rows.append({"n": int(ni), "y": float(yv), "prior": lbl})
-
-    df = pl.DataFrame(rows)
-    y_title = jg.bf_symbol(plot_bf_type, hypothesis)
-    y_scale = alt.Scale(type="linear") if plot_bf_type == "LogBF10" else alt.Scale(type="log")
-    lines = (
-        alt.Chart(df)
-        .mark_line(strokeWidth=2.0)
-        .encode(
-            x=alt.X("n:Q", title="n"),
-            y=alt.Y("y:Q", title=y_title, scale=y_scale),
-            color=alt.Color("prior:N", title="Prior"),
-            strokeDash=alt.StrokeDash("prior:N", title="Prior"),
-            tooltip=[
-                alt.Tooltip("prior:N", title="Prior"),
-                alt.Tooltip("n:Q", title="n"),
-                alt.Tooltip("y:Q", format=".3f", title=y_title),
-            ],
-        )
-    )
-    null_y = 0.0 if plot_bf_type == "LogBF10" else 1.0
-    rules_df, labels_df = jg.jeffreys_thresholds_df(
-        min(df["y"].min(), null_y),
-        max(df["y"].max(), null_y),
-        bf_type=plot_bf_type,
+    """Sequential analysis plot with User, Wide (r=1), Ultrawide (r=sqrt(2)) via `jg.bf_sequential`."""
+    del user_rscale  # jg.bf_sequential uses canonical "User prior" label matching R jg_bf_sequential
+    n_list = [int(v) for v in np.asarray(n).tolist()]
+    rob_curves: dict[str, dict[str, Sequence[float] | Sequence[int] | np.ndarray | None]] = {
+        "Wide (r = 1)": {
+            "n": n_list,
+            "bf10": [float(v) for v in np.asarray(wide_bf10).tolist()],
+            "log_bf10": [float(v) for v in np.asarray(wide_log_bf10).tolist()],
+        },
+        "Ultrawide (r = √2)": {
+            "n": n_list,
+            "bf10": [float(v) for v in np.asarray(ultrawide_bf10).tolist()],
+            "log_bf10": [float(v) for v in np.asarray(ultrawide_log_bf10).tolist()],
+        },
+    }
+    return jg.bf_sequential(
+        n_list,
+        user_bf10,
+        log_bf10=user_log_bf10,
         hypothesis=hypothesis,
-    )
-    layers: list[alt.Chart] = [lines]
-    if rules_df.height > 0:
-        null_df = rules_df.filter(pl.col("is_null"))
-        other_df = rules_df.filter(~pl.col("is_null"))
-        if other_df.height > 0:
-            layers.insert(
-                0,
-                alt.Chart(other_df)
-                .mark_rule(strokeDash=[3, 3], opacity=0.35, strokeWidth=1.0)
-                .encode(y="y:Q"),
-            )
-        if null_df.height > 0:
-            layers.insert(
-                0,
-                alt.Chart(null_df)
-                .mark_rule(opacity=0.6, strokeWidth=1.2)
-                .encode(y="y:Q"),
-            )
-    if labels_df.height > 0:
-        lbl_df = labels_df.with_columns(pl.lit(float(n.max())).alias("x_edge"))
-        layers.append(
-            alt.Chart(lbl_df)
-            .mark_text(align="right", dx=-4, fontSize=9.5, opacity=0.65)
-            .encode(x="x_edge:Q", y="y:Q", text="evidence:N")
-        )
-    main_chart = alt.layer(*layers).properties(width=width, height=height)
-
-    final_bf10 = float(user_bf10[-1])
-    final_log_bf10 = float(user_log_bf10[-1])
-    hdr_sym = jg.bf_symbol(bf_type, hypothesis)
-    summary_lines = [
-        f"User (r = {user_rscale:.3f}): {hdr_sym} = {jg.format_bf_text(final_bf10, bf_type, log_bf10=final_log_bf10)}",
-        jg.jeffreys_evidence_label(final_bf10, hypothesis),
-    ]
-    text_df = pl.DataFrame(
-        [{"line": line, "row": idx} for idx, line in enumerate(summary_lines)]
-    )
-    summary = (
-        alt.Chart(text_df)
-        .mark_text(align="left", baseline="middle", fontSize=11)
-        .encode(
-            x=alt.value(6),
-            y=alt.Y("row:O", axis=None),
-            text="line:N",
-        )
-        .properties(width=max(180, width - 190), height=max(64, len(summary_lines) * 18))
-    )
-    pizza = jg.bf_pizza(final_bf10, hypothesis=hypothesis, size=76)
-    header = alt.hconcat(summary, pizza, spacing=12).resolve_scale(color="independent")
-    return alt.vconcat(header, main_chart, spacing=6).resolve_scale(
-        color="independent", strokeDash="independent"
+        bf_type=bf_type,
+        robustness_curves=rob_curves,
+        show_pizza=True,
+        width=width,
+        height=height,
     )
 
 

@@ -394,7 +394,7 @@ def _pair_descriptives_chart(
         ci_lower=ci_lo,
         ci_upper=ci_hi,
         group_label="Measure",
-        value_label=f"{l1} - {l2}",
+        value_label="Mean",
         interval_label=f"{ci_pct}% CI",
         connect_groups=True,
         width=420,
@@ -416,12 +416,12 @@ def _pair_bar_chart(
     if summary.n < 2 or not (math.isfinite(summary.morey_se1) and math.isfinite(summary.morey_se2)):
         ci_lo = [float("nan"), float("nan")]
         ci_hi = [float("nan"), float("nan")]
-        lbl = "± SE" if error_type == "se" else f"{int(round(ci_level * 100))}% CI"
+        lbl = "SE" if error_type == "se" else f"{int(round(ci_level * 100))}% CI"
     elif error_type == "se":
         half1, half2 = summary.morey_se1, summary.morey_se2
         ci_lo = [summary.mean1 - half1, summary.mean2 - half2]
         ci_hi = [summary.mean1 + half1, summary.mean2 + half2]
-        lbl = "± SE"
+        lbl = "SE"
     else:
         crit = float(stats.t.ppf(0.5 + 0.5 * ci_level, df=summary.n - 1))
         half1, half2 = crit * summary.morey_se1, crit * summary.morey_se2
@@ -434,7 +434,7 @@ def _pair_bar_chart(
         ci_lower=ci_lo,
         ci_upper=ci_hi,
         group_label="Measure",
-        value_label=f"{l1} - {l2}",
+        value_label="Mean",
         interval_label=lbl,
         fix_zero=fix_zero,
         width=420,
@@ -878,11 +878,11 @@ def ttest_paired(data: jasp.Dataset, opts: TTestPairedOptions) -> jasp.Report:
                         x_arr - y_arr,
                         row_ids=rids,
                         ci_level=opts.qq_plot_ci_level if opts.qq_plot_ci else None,
-                        width=420,
-                        height=300,
+                        width=440,
+                        height=320,
                     ),
-                    width=420,
-                    height=300,
+                    width=440,
+                    height=320,
                 )
 
     if opts.raincloud_plot or opts.difference_raincloud_plot:
@@ -954,10 +954,10 @@ def ttest_paired(data: jasp.Dataset, opts: TTestPairedOptions) -> jasp.Report:
                             value_label=f"Difference ({lbl})",
                             horizontal=opts.difference_raincloud_horizontal,
                             width=480,
-                            height=300,
+                            height=320,
                         ),
                         width=480,
-                        height=300,
+                        height=320,
                     )
 
     return report

@@ -518,7 +518,7 @@ def _descriptives_chart(
         ci_upper=[split.mean1 + t1 * split.se1, split.mean2 + t2 * split.se2],
         group_label=group_label or split.group_col,
         value_label=value_label or split.var,
-        interval_label=f"Mean ± {ci_pct}% CI",
+        interval_label=f"{ci_pct}% CI",
         width=420,
         height=300,
     )
@@ -540,7 +540,7 @@ def _bar_chart(
         lbl = f"{int(round(ci_level * 100))}% CI"
     else:
         h1, h2 = split.se1, split.se2
-        lbl = "± 1 SE"
+        lbl = "SE"
     return jg.bar_plot(
         groups=[split.level1, split.level2],
         estimates=[split.mean1, split.mean2],
@@ -1098,9 +1098,9 @@ def ttest_independent(data: jasp.Dataset, opts: TTestIndependentOptions) -> jasp
                 report.plot(
                     f"plots/qq/{split.var}",
                     f"Q-Q Plot — {disp_var}",
-                    jg.qq_plot(resid, row_ids=rids, ci_level=opts.qq_plot_ci_level if opts.qq_plot_ci else None, width=420, height=300),
-                    width=420,
-                    height=300,
+                    jg.qq_plot(resid, row_ids=rids, ci_level=opts.qq_plot_ci_level if opts.qq_plot_ci else None, width=440, height=320),
+                    width=440,
+                    height=320,
                 )
 
     if opts.raincloud_plot:
