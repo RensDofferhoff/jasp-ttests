@@ -14,8 +14,18 @@ from scipy import optimize, stats
 import jasp
 import jasp_bayes as jbayes
 import jasp_graphs as jg
+from jasp_stats import (
+    Alternative,
+    cohen_d_se_approx,
+    hedges_j,
+    noncentral_t_ci_for_d,
+    rank_biserial_se_and_ci,
+    shapiro_wilk_safe,
+    t_ci,
+    vovk_sellke_mpr,
+    z_ci,
+)
 
-Alternative = Literal["two-sided", "greater", "less"]
 PriorType = Literal["default", "cauchy", "t", "normal"]
 EffectSizeType = Literal["cohen", "glass", "hedges"]
 EqualityTestType = Literal["brownForsythe", "levene"]
@@ -101,136 +111,9 @@ def apply_aliases(data: dict[str, Any], mapping: dict[str, str]) -> dict[str, An
 
 
 # ── Classical Statistical Helpers ────────────────────────────────────────────
-
-
-vovk_sellke_mpr = jbayes.vovk_sellke_mpr
-
-
-def hedges_j(df: float) -> float:
-    """Exact Hedges' g small-sample bias correction factor J(df)."""
-    if not math.isfinite(df) or df <= 1.0:
-        return 1.0
-    if df > 300.0:
-        return 1.0 - 3.0 / (4.0 * df - 1.0)
-    return math.exp(
-        math.lgamma(df / 2.0) - 0.5 * math.log(df / 2.0) - math.lgamma((df - 1.0) / 2.0)
-    )
-
-
-def noncentral_t_ci_for_d(
-    t_stat: float,
-    df: float,
-    scale_factor: float,
-    ci_level: float,
-    alternative: Alternative = "two-sided",
-) -> tuple[float | None, float | None]:
-    """Exact noncentral-t CI for standardized effect size `d = t_stat * scale_factor`.
-
-    For two-sample Student: `scale_factor = sqrt(1/n1 + 1/n2)`.
-    For one-sample / paired: `scale_factor = 1 / sqrt(n)`.
-    Matches R `MBESS::conf.limits.nct` used in JASP.
-    """
-    if not (math.isfinite(t_stat) and math.isfinite(df) and df > 0 and scale_factor > 0):
-        return (None, None)
-
-    alpha = 1.0 - ci_level
-    if alternative == "greater":
-        p_lo, p_hi = 1.0 - alpha, None
-    elif alternative == "less":
-        p_lo, p_hi = None, alpha
-    else:
-        p_lo, p_hi = 1.0 - alpha / 2.0, alpha / 2.0
-
-    def _solve_ncp(target_cdf: float) -> float | None:
-        # nct.cdf(t_stat; df, nc) is monotonically DECREASING in nc, and ~0.5 at nc = t_stat.
-        # Step outward geometrically from t_stat in the root direction while guarding against
-        # SciPy's nct.cdf NaN overflow zone at extreme noncentralities.
-        f0 = float(stats.nct.cdf(t_stat, df=df, nc=t_stat)) - target_cdf
-        if not math.isfinite(f0):
-            return None
-        if abs(f0) < 1e-12:
-            return float(t_stat)
-
-        direction = 1.0 if f0 > 0.0 else -1.0
-        a = float(t_stat)
-        fa = f0
-        step = max(0.5, 0.25 * abs(t_stat))
-        for _ in range(48):
-            cand = a + direction * step
-            fc = float(stats.nct.cdf(t_stat, df=df, nc=cand)) - target_cdf
-            if not math.isfinite(fc):
-                step *= 0.5
-                if step < 1e-9:
-                    return None
-                continue
-            if fa * fc <= 0.0:
-                lo_b, hi_b = (a, cand) if a < cand else (cand, a)
-                try:
-                    return float(
-                        optimize.brentq(
-                            lambda nc: float(stats.nct.cdf(t_stat, df=df, nc=nc)) - target_cdf,
-                            lo_b,
-                            hi_b,
-                            xtol=1e-9,
-                            maxiter=200,
-                        )
-                    )
-                except ValueError:
-                    return None
-            a, fa = cand, fc
-            step *= 2.0
-        return None
-
-    # Note: nct.cdf(t; df, nc) is monotonically DECREASING in nc!
-    # So lower bound on nc solves cdf(t; df, nc_lo) = p_lo (e.g. 0.975),
-    # and upper bound on nc solves cdf(t; df, nc_hi) = p_hi (e.g. 0.025).
-    nc_lo = _solve_ncp(p_lo) if p_lo is not None else float("-inf")
-    nc_hi = _solve_ncp(p_hi) if p_hi is not None else float("inf")
-    d_lo = (nc_lo * scale_factor) if nc_lo is not None else None
-    d_hi = (nc_hi * scale_factor) if nc_hi is not None else None
-    return (d_lo, d_hi)
-
-
-def cohen_d_se_approx(d: float, n1: int, n2: int | None = None) -> float:
-    """Asymptotic standard error of Cohen's d (Hedges & Olkin 1985)."""
-    if not math.isfinite(d):
-        return float("nan")
-    if n2 is None:
-        return math.sqrt(1.0 / n1 + (d * d) / (2.0 * n1))
-    return math.sqrt((n1 + n2) / (n1 * n2) + (d * d) / (2.0 * (n1 + n2)))
-
-
-def rank_biserial_se_and_ci(
-    r_rb: float,
-    n1: int,
-    n2: int | None,
-    ci_level: float,
-    alternative: Alternative = "two-sided",
-) -> tuple[float, float | None, float | None]:
-    """SE and Fisher-z CI for rank-biserial correlation (matches JASP `jaspTTests`)."""
-    if not math.isfinite(r_rb):
-        return (float("nan"), None, None)
-    if n2 is None:
-        # One-sample / paired matched rank-biserial SE (Kerby / JASP)
-        se = math.sqrt((2.0 * n1**3 + 3.0 * n1**2 + n1) / 6.0) / (n1 * (n1 + 1.0) / 2.0)
-    else:
-        se = math.sqrt((n1 + n2 + 1.0) / (3.0 * n1 * n2))
-
-    if r_rb >= 1.0:
-        z_r = float("inf")
-    elif r_rb <= -1.0:
-        z_r = float("-inf")
-    else:
-        z_r = math.atanh(r_rb)
-    alpha = 1.0 - ci_level
-    if alternative == "greater":
-        z_crit = float(stats.norm.ppf(1.0 - alpha))
-        return (se, math.tanh(z_r - z_crit * se), float("inf"))
-    if alternative == "less":
-        z_crit = float(stats.norm.ppf(1.0 - alpha))
-        return (se, float("-inf"), math.tanh(z_r + z_crit * se))
-    z_crit = float(stats.norm.ppf(1.0 - alpha / 2.0))
-    return (se, math.tanh(z_r - z_crit * se), math.tanh(z_r + z_crit * se))
+# Shared R-parity helpers (`vovk_sellke_mpr`, `hedges_j`, `noncentral_t_ci_for_d`,
+# `cohen_d_se_approx`, `rank_biserial_se_and_ci`, `shapiro_wilk_safe`, `t_ci`, `z_ci`)
+# are imported from `jasp_stats` above.
 
 
 def hodges_lehmann_two_sample(
@@ -634,54 +517,6 @@ def ordered_group_levels(raw: pl.DataFrame, group: str) -> list[tuple[Any, str]]
     uniq = col.unique().to_list()
     paired = sorted(((str(v), v) for v in uniq), key=lambda kv: kv[0])
     return [(v, s) for s, v in paired]
-
-
-def shapiro_wilk_safe(x: np.ndarray) -> tuple[float, float]:
-    """Shapiro-Wilk normality test returning `(W, p)` safely; PR #439 rejects n < 3 or n > 5000."""
-    x_fin = x[np.isfinite(x)]
-    if len(x_fin) < 3 or len(x_fin) > 5000 or float(np.std(x_fin, ddof=1)) == 0.0:
-        return (float("nan"), float("nan"))
-    res = stats.shapiro(x_fin)
-    return (float(res.statistic), float(res.pvalue))
-
-
-def t_ci(
-    est: float,
-    se: float,
-    df: float,
-    ci_level: float,
-    alternative: Alternative = "two-sided",
-) -> tuple[float | None, float | None]:
-    if not (math.isfinite(est) and math.isfinite(se) and math.isfinite(df) and df > 0):
-        return (None, None)
-    alpha = 1.0 - ci_level
-    if alternative == "greater":
-        crit = float(stats.t.ppf(1.0 - alpha, df=df))
-        return (est - crit * se, float("inf"))
-    if alternative == "less":
-        crit = float(stats.t.ppf(1.0 - alpha, df=df))
-        return (float("-inf"), est + crit * se)
-    crit = float(stats.t.ppf(1.0 - alpha / 2.0, df=df))
-    return (est - crit * se, est + crit * se)
-
-
-def z_ci(
-    est: float,
-    se: float,
-    ci_level: float,
-    alternative: Alternative = "two-sided",
-) -> tuple[float | None, float | None]:
-    if not (math.isfinite(est) and math.isfinite(se)):
-        return (None, None)
-    alpha = 1.0 - ci_level
-    if alternative == "greater":
-        crit = float(stats.norm.ppf(1.0 - alpha))
-        return (est - crit * se, float("inf"))
-    if alternative == "less":
-        crit = float(stats.norm.ppf(1.0 - alpha))
-        return (float("-inf"), est + crit * se)
-    crit = float(stats.norm.ppf(1.0 - alpha / 2.0))
-    return (est - crit * se, est + crit * se)
 
 
 # ── Shared Bayesian T-Test Helpers ───────────────────────────────────────────
