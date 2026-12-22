@@ -13,7 +13,7 @@
 
 Given two independent groups $X = (x_1, \dots, x_{n_1})$ (Group 1) and $Y = (y_1, \dots, y_{n_2})$ (Group 2), the standardized effect size is oriented as **Group 1 minus Group 2**:
 
-- **Student (`test = "student"`):** Normal equal-variance model with pooled sample standard deviation $s_p$, effective sample size $n_{\mathrm{eff}} = \frac{n_1 n_2}{n_1 + n_2}$, degrees of freedom $\nu = n_1 + n_2 - 2$, and pooled $t$-statistic $t = (\bar{x} - \bar{y}) / \bigl(s_p \sqrt{1/n_1 + 1/n_2}\bigr)$ (see Chapter 01, Eq. `(1.1)`).
+- **Student (`test = "student"`):** Normal equal-variance model with pooled sample standard deviation $s_p$, effective sample size $n_{\mathrm{eff}} = \frac{n_1 n_2}{n_1 + n_2}$, degrees of freedom $\nu = n_1 + n_2 - 2$, and pooled $t$ statistic $t = (\bar{x} - \bar{y}) / \bigl(s_p \sqrt{1/n_1 + 1/n_2}\bigr)$ (see Chapter 01, Eq. `(1.1)`).
   - $\mathcal{H}_0: \delta = 0$
   - $\mathcal{H}_1$ (`two-sided`): $\delta \neq 0$
   - $\mathcal{H}_+$ (`greater`): $\delta > 0$ ($\mu_1 > \mu_2$)
@@ -35,7 +35,7 @@ Given two independent groups $X = (x_1, \dots, x_{n_1})$ (Group 1) and $Y = (y_1
 | `informativeStandardizedEffectSize` + `informative*` | `prior_type`, `prior_location`, `prior_scale`, `prior_df` | `"cauchy"` / `"t"` / `"normal"` | Student informed priors (Eq. `(2.1)`–`(2.3)`): $\mathrm{Cauchy}(\mu_0, \gamma)$, $t_\kappa(\mu_0, \gamma)$, or $\mathcal{N}(\mu_0, \sigma_0^2)$. |
 | `wilcoxonSamples`, `wilcoxon_chains`, `setSeed`, `seed` | `wilcoxon_samples`, `wilcoxon_chains`, `set_seed`, `seed` | `1000`, `5`, `False`, `1` | Gibbs sampler settings for Mann–Whitney (`100 <= samples <= 50000`, `1 <= chains <= 16`). When `setSeed = False`, deterministic seed `1` is passed and frozen in CAS via `@jasp.step(cache="always")`. |
 | `naAction` | `na_action` | `"perDependent"` | `"perDependent"` (exclude missing values per variable) or `"listwise"` (complete cases across all selected dependents when $\ge 2$ dependents). |
-| `priorAndPosteriorPlot*` | `prior_and_posterior_plot*` | `False`, info `True`, CI `0.95` | Posterior curve, median, equal-tailed CrI, and Savage–Dickey points (`@method:informed-ttest-posterior-curve` for Student; shifted-$t_\nu$ reconstruction for Mann–Whitney). |
+| `priorAndPosteriorPlot*` | `prior_and_posterior_plot*` | `False`, info `True`, CI `0.95` | Posterior curve, median, equal-tailed CrI, and Savage–Dickey points (`@method:informed-ttest-posterior-curve` for Student; shifted $t_\nu$ reconstruction for Mann–Whitney). |
 | `bfRobustnessPlot*` | `bf_robustness_plot*` | `False`, info `True` | Enabled **only** when `test == "student"` and `prior_type == "default"`. Sweeps $r \in [0.0005, 1.5]$ via `jasp_bayes.make_prior_width_grid` + `jaspbayes_rs.robustness_curve`. |
 | `bfSequentialPlot*` | `bf_sequential_plot*` | `False`, robustness `False` | Enabled **only** when `test == "student"` and `prior_type == "default"`. Calls `jaspbayes_rs.sequential_independent(..., max_points=250)` (and optionally overlays Wide $r=1$, Ultrawide $r=\sqrt{2}$). |
 | `descriptives`, `descriptivesPlot*`, `barPlot*`, `raincloudPlot*` | `descriptives*`, `bar_plot*`, `raincloud_*` | `False`, CI `0.95` | Group means, SD, SE, CV, and Jeffreys-prior Credible Intervals (Section 4). |
@@ -67,13 +67,15 @@ Given two independent groups $X = (x_1, \dots, x_{n_1})$ (Group 1) and $Y = (y_1
 - **Directional footnote:** Attached for `"greater"` / `"less"` naming the exact Group 1 and Group 2 display labels.
 
 ### Group Descriptives & Jeffreys Credible Interval (`posterior_summary_group_mean`)
-For each group $g \in \{1, 2\}$ with sample size $n_g$, sample mean $\bar{y}_g$, sample standard deviation $s_g$ (ddof $= 1$), $\mathrm{SE}_g = s_g / \sqrt{n_g}$, and $\mathrm{CV}_g = s_g / \bar{y}_g$ (`NaN` if $\bar{y}_g = 0$), the marginal posterior of the group mean under the reference Jeffreys prior $p(\mu_g, \sigma_g) \propto 1/\sigma_g$ is:
-$$\mu_g \mid y_g \sim t_{n_g - 1}\!\left(\bar{y}_g,\, \frac{s_g}{\sqrt{n_g}}\right)$$
-yielding the exact equal-tailed $(1 - \alpha)$ credible interval $\bar{y}_g \pm t_{1 - \alpha/2,\, n_g - 1}\, \frac{s_g}{\sqrt{n_g}}$ (blank / `None` when $n_g < 2$ or $s_g = 0$). Used in `Group Descriptives`, `Descriptives Plot`, and `Bar Plot` (when `barPlotErrorType == "ci"`).
+For each group $g \in \lbrace 1, 2\rbrace$ with sample size $n_g$, sample mean $\bar{y}_g$, sample standard deviation $s_g$ (ddof $= 1$), $\mathrm{SE}_g = s_g / \sqrt{n_g}$, and $\mathrm{CV}_g = s_g / \bar{y}_g$ (`NaN` if $\bar{y}_g = 0$), the marginal posterior of the group mean under the reference Jeffreys prior $p(\mu_g, \sigma_g) \propto 1/\sigma_g$ is:
+```math
+\mu_g \mid y_g \sim t_{n_g - 1}\!\left(\bar{y}_g,\, \frac{s_g}{\sqrt{n_g}}\right)
+```
+yielding the exact equal-tailed $(1 - \alpha)$ credible interval $\bar{y}_g \pm t_{1 - \alpha/2, n_g - 1} \frac{s_g}{\sqrt{n_g}}$ (blank / `None` when $n_g < 2$ or $s_g = 0$). Used in `Group Descriptives`, `Descriptives Plot`, and `Bar Plot` (when `barPlotErrorType == "ci"`).
 
 ### Posterior Density Plot Reconstruction
 - **Student:** Exact normalized posterior curve on an adaptive grid via `informed_posterior_curve` (Chapter 01, Eq. `(1.4)`–`(1.5)`).
-- **Mann–Whitney (`build_wilcoxon_posterior_curve`):** Smoothly reconstructs the plotted posterior curve as a shifted Student-$t_\nu$ ($\nu = n_1 + n_2 - 2$) centered at the MCMC median with scale $\hat{s} = (\mathrm{CI}_{0.975} - \mathrm{CI}_{0.025}) / (2\, t_{0.975,\, \nu})$ (renormalized on the directional half-line for one-sided hypotheses), while preserving the Rao–Blackwellized Savage–Dickey `bf10` and `posterior_at_zero = prior_at_zero / bf10`.
+- **Mann–Whitney (`build_wilcoxon_posterior_curve`):** Smoothly reconstructs the plotted posterior curve as a shifted Student $t_\nu$ ($\nu = n_1 + n_2 - 2$) centered at the MCMC median with scale $\hat{s} = (\mathrm{CI}_{0.975} - \mathrm{CI}_{0.025}) / (2 t_{0.975, \nu})$ (renormalized on the directional half-line for one-sided hypotheses), while preserving the Rao–Blackwellized Savage–Dickey `bf10` and `posterior_at_zero = prior_at_zero / bf10`.
 
 ---
 
@@ -84,5 +86,5 @@ yielding the exact equal-tailed $(1 - \alpha)$ credible interval $\bar{y}_g \pm 
 | **Student JZS & One-Sided Robustness** | Uses `BayesFactor::ttest.tstat` (which falls back to 10,000-draw Monte Carlo for one-sided robustness sweeps and can fail on extreme opposing tails). | Deterministic log-space quadrature for every BF, posterior summary, and robustness point — zero Monte Carlo jitter and finite log-BFs on extreme opposing tails (e.g., $t = 12$, `less`). |
 | **Informed Normal `error %`** | Reported as blank (`NA`) because closed-form expression has no `stats::integrate` error return. | Reports `error % = 1e-10` (`rel_error = 1e-12`), reflecting exact closed-form evaluation precision. |
 | **Mann–Whitney Gibbs Sampler** | `jaspTTests` R contains a proposal-overwrite bug (`oldDeltaProp <- ±0.5 * oldDeltaProp`) biasing $\mathrm{BF}_{10}$ downward, omits burn-in, and estimates $p(0 \mid y)$ via `logspline` KDE. | Fixes the proposal bug (matching the exact van Doorn et al., 2020 analytical benchmark $\mathrm{BF}_{10} = 1.1380$ at $n_1=n_2=3, W=1$), applies burn-in $\max(S/4, 200)$, and uses Rao–Blackwellized Savage–Dickey estimation. |
-| **Mann–Whitney Posterior Plot** | Non-parametric `logspline` KDE over MCMC draws. | Smooth shifted-$t_\nu$ density matched to MCMC median and 95% CrI, anchored to the Rao–Blackwellized Savage–Dickey ratio at $\delta = 0$. |
+| **Mann–Whitney Posterior Plot** | Non-parametric `logspline` KDE over MCMC draws. | Smooth shifted $t_\nu$ density matched to MCMC median and 95% CrI, anchored to the Rao–Blackwellized Savage–Dickey ratio at $\delta = 0$. |
 | **Sequential Analysis Trajectory** | Evaluates every prefix including leading degenerate prefixes ($n_1 < 2$ or $n_2 < 2$) padded as $\mathrm{BF} = 1$. | Uses $O(N)$ prefix sums + Rayon (`sequential_independent`), begins at the first prefix with $n_1 \ge 2$ and $n_2 \ge 2$, and uniformly strides to $\le 250$ checkpoints (always retaining the first valid and final observations) for large $N$. |
