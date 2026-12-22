@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Classical and Bayesian T-Tests module for NEO JASP (Python SDK + jasp-graphs + jaspbayes-rs)."
 requires-python = ">=3.12"
 dependencies = [
+    "jasp-bayes",
     "jasp-graphs",
     "jasp-sdk",
     "numpy>=2.0",

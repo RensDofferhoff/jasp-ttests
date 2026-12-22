@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy import stats
 
 import jasp
+import jasp_bayes as jbayes
 import jasp_graphs as jg
 
 from ._common import (
@@ -239,39 +240,25 @@ def compute_one_sample_sequential_curve(
     if n_total < 2:
         return pl.DataFrame(schema={"n": pl.Int64, "bf10": pl.Float64, "log_bf10": pl.Float64})
 
-    if n_total <= 500:
-        res = jb.sequential_one_sample(
-            x.tolist(), mu0=test_value, rscale=prior_scale, alternative=alternative
-        )
-        return pl.DataFrame(
-            {
-                "n": [int(v) for v in res["n"]],
-                "bf10": [float(v) for v in res["bf10"]],
-                "log_bf10": [float(v) for v in res["log_bf10"]],
-            }
-        )
-
-    checkpoints = np.unique(np.linspace(2, n_total, 250, dtype=np.int64))
-    diff = x - test_value
-    shift = float(np.mean(diff))
-    centered = diff - shift
-    csum = np.cumsum(centered)
-    csq = np.cumsum(centered * centered)
-    n_vals: list[int] = []
-    bf_vals: list[float] = []
-    log_bf_vals: list[float] = []
-    for k in checkpoints.tolist():
-        s = float(csum[k - 1])
-        ss = max(float(csq[k - 1]) - (s * s) / k, 0.0)
-        sd = math.sqrt(ss / (k - 1))
-        se = sd / math.sqrt(k)
-        mean_k = shift + s / k
-        t_k = mean_k / se if se > 0.0 else 0.0
-        out = jb.ttest_bf_from_stat(t_k, k, None, rscale=prior_scale, alternative=alternative)
-        n_vals.append(int(k))
-        bf_vals.append(float(out["bf10"]))
-        log_bf_vals.append(float(out["log_bf10"]))
-    return pl.DataFrame({"n": n_vals, "bf10": bf_vals, "log_bf10": log_bf_vals})
+    checkpoints = (
+        None
+        if n_total <= 500
+        else np.unique(np.linspace(2, n_total, 250, dtype=np.int64)).tolist()
+    )
+    res = jb.sequential_one_sample(
+        x.tolist(),
+        mu0=test_value,
+        rscale=prior_scale,
+        alternative=alternative,
+        checkpoints=checkpoints,
+    )
+    return pl.DataFrame(
+        {
+            "n": [int(v) for v in res["n"]],
+            "bf10": [float(v) for v in res["bf10"]],
+            "log_bf10": [float(v) for v in res["log_bf10"]],
+        }
+    )
 
 
 @jasp.analysis("TTestBayesianOneSample")
@@ -608,10 +595,8 @@ def ttest_bayesian_one_sample(
             curve = compute_robustness_curve_generic(
                 res.stat, s.n, None, opts.alternative, opts.prior_scale
             )
-            chart = jg.bf_robustness(
-                curve["rscale"].to_numpy(),
-                curve["bf10"].to_numpy(),
-                log_bf10=curve["log_bf10"].to_numpy(),
+            chart = jbayes.build_robustness_chart(
+                curve,
                 user_rscale=opts.prior_scale,
                 user_bf10=res.bf10,
                 user_log_bf10=res.log_bf10,
@@ -638,45 +623,26 @@ def ttest_bayesian_one_sample(
             )
             if seq.height == 0:
                 continue
-            if opts.bf_sequential_plot_robustness:
-                seq_wide = compute_one_sample_sequential_curve(
-                    var_sub, s.var, opts.test_value, 1.0, opts.alternative, listwise_vars
-                )
-                seq_ultra = compute_one_sample_sequential_curve(
-                    var_sub, s.var, opts.test_value, math.sqrt(2.0), opts.alternative, listwise_vars
-                )
-                rob_curves: dict[str, dict[str, Any]] = {
-                    "Wide (r = 1)": {
-                        "n": seq_wide["n"].to_list(),
-                        "bf10": seq_wide["bf10"].to_list(),
-                        "log_bf10": seq_wide["log_bf10"].to_list(),
-                    },
-                    "Ultrawide (r = √2)": {
-                        "n": seq_ultra["n"].to_list(),
-                        "bf10": seq_ultra["bf10"].to_list(),
-                        "log_bf10": seq_ultra["log_bf10"].to_list(),
-                    },
+            rob_curves = (
+                {
+                    "Wide (r = 1)": compute_one_sample_sequential_curve(
+                        var_sub, s.var, opts.test_value, 1.0, opts.alternative, listwise_vars
+                    ),
+                    "Ultrawide (r = √2)": compute_one_sample_sequential_curve(
+                        var_sub, s.var, opts.test_value, math.sqrt(2.0), opts.alternative, listwise_vars
+                    ),
                 }
-                chart = jg.bf_sequential(
-                    seq["n"].to_numpy(),
-                    seq["bf10"].to_numpy(),
-                    log_bf10=seq["log_bf10"].to_numpy() if "log_bf10" in seq.columns else None,
-                    hypothesis=opts.alternative,
-                    bf_type=opts.bf_type,
-                    robustness_curves=rob_curves,
-                    width=480,
-                    height=320,
-                )
-            else:
-                chart = jg.bf_sequential(
-                    seq["n"].to_numpy(),
-                    seq["bf10"].to_numpy(),
-                    log_bf10=seq["log_bf10"].to_numpy() if "log_bf10" in seq.columns else None,
-                    hypothesis=opts.alternative,
-                    bf_type=opts.bf_type,
-                    width=480,
-                    height=320,
-                )
+                if opts.bf_sequential_plot_robustness
+                else None
+            )
+            chart = jbayes.build_sequential_chart(
+                seq,
+                hypothesis=opts.alternative,
+                bf_type=opts.bf_type,
+                robustness_curves=rob_curves,
+                width=480,
+                height=320,
+            )
             report.plot(
                 f"plots/sequential/{s.var}",
                 f"Sequential Analysis — {disp_var}",

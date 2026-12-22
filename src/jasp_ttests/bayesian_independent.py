@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy import stats
 
 import jasp
+import jasp_bayes as jbayes
 import jasp_graphs as jg
 
 from ._common import (
@@ -275,58 +276,26 @@ def compute_sequential_curve(
     if total_len == 0:
         return pl.DataFrame(schema={"n": pl.Int64, "bf10": pl.Float64, "log_bf10": pl.Float64})
 
-    finite_vals = raw_vals[finite_mask]
-    shift = float(np.mean(finite_vals)) if len(finite_vals) > 0 else 0.0
-    centered = np.where(finite_mask, raw_vals - shift, 0.0)
-
-    c1_n = np.cumsum(is_g1, dtype=np.int64)
-    c2_n = np.cumsum(is_g2, dtype=np.int64)
-    valid_idx = np.flatnonzero((c1_n >= 2) & (c2_n >= 2))
-    if len(valid_idx) == 0:
+    grp_codes = np.where(is_g1, 0, np.where(is_g2, 1, 2)).astype(np.uint8)
+    with jasp.progress(f"Sequential analysis ({var})", total=2) as bar:
+        bar.advance(1)
+        res = jb.sequential_independent(
+            raw_vals.tolist(),
+            grp_codes.tolist(),
+            rscale=prior_scale,
+            alternative=alternative,
+            max_points=250,
+        )
+        bar.advance(1)
+    if not res["n"]:
         return pl.DataFrame(schema={"n": pl.Int64, "bf10": pl.Float64, "log_bf10": pl.Float64})
-
-    if len(valid_idx) > 250:
-        pick = np.unique(np.linspace(0, len(valid_idx) - 1, 250, dtype=np.int64))
-        checkpoints = valid_idx[pick]
-    else:
-        checkpoints = valid_idx
-
-    v1 = np.where(is_g1, centered, 0.0)
-    v2 = np.where(is_g2, centered, 0.0)
-    c1_sum = np.cumsum(v1)
-    c2_sum = np.cumsum(v2)
-    c1_sq = np.cumsum(v1 * v1)
-    c2_sq = np.cumsum(v2 * v2)
-
-    n_vals: list[int] = []
-    bf_vals: list[float] = []
-    log_bf_vals: list[float] = []
-    with jasp.progress(f"Sequential analysis ({var})", total=len(checkpoints)) as bar:
-        for pos in checkpoints:
-            k = int(pos)
-            n1 = int(c1_n[k])
-            n2 = int(c2_n[k])
-            s1, s2 = float(c1_sum[k]), float(c2_sum[k])
-            ss1 = max(float(c1_sq[k]) - (s1 * s1) / n1, 0.0)
-            ss2 = max(float(c2_sq[k]) - (s2 * s2) / n2, 0.0)
-            df_k = float(n1 + n2 - 2)
-            sp = math.sqrt((ss1 + ss2) / df_k)
-            se = sp * math.sqrt(1.0 / n1 + 1.0 / n2)
-            m1, m2 = s1 / n1, s2 / n2
-            if se <= 0.0:
-                n_vals.append(k + 1)
-                bf_vals.append(1.0)
-                log_bf_vals.append(0.0)
-            else:
-                t_k = (m1 - m2) / se
-                out = jb.ttest_bf_from_stat(
-                    t_k, n1, n2, rscale=prior_scale, alternative=alternative
-                )
-                n_vals.append(k + 1)
-                bf_vals.append(float(out["bf10"]))
-                log_bf_vals.append(float(out["log_bf10"]))
-            bar.advance(1)
-    return pl.DataFrame({"n": n_vals, "bf10": bf_vals, "log_bf10": log_bf_vals})
+    return pl.DataFrame(
+        {
+            "n": [int(v) for v in res["n"]],
+            "bf10": [float(v) for v in res["bf10"]],
+            "log_bf10": [float(v) for v in res["log_bf10"]],
+        }
+    )
 
 
 @jasp.analysis("TTestBayesianIndependentSamples")
@@ -677,10 +646,8 @@ def ttest_bayesian_independent(
             curve = compute_robustness_curve_generic(
                 res.stat, split.n1, split.n2, opts.alternative, opts.prior_scale
             )
-            chart = jg.bf_robustness(
-                curve["rscale"].to_numpy(),
-                curve["bf10"].to_numpy(),
-                log_bf10=curve["log_bf10"].to_numpy(),
+            chart = jbayes.build_robustness_chart(
+                curve,
                 user_rscale=opts.prior_scale,
                 user_bf10=res.bf10,
                 user_log_bf10=res.log_bf10,
@@ -714,59 +681,40 @@ def ttest_bayesian_independent(
             )
             if seq.height == 0:
                 continue
-            if opts.bf_sequential_plot_robustness:
-                seq_wide = compute_sequential_curve(
-                    var_sub,
-                    split.var,
-                    opts.group,
-                    split.level1,
-                    split.level2,
-                    1.0,
-                    opts.alternative,
-                    listwise_vars,
-                )
-                seq_ultra = compute_sequential_curve(
-                    var_sub,
-                    split.var,
-                    opts.group,
-                    split.level1,
-                    split.level2,
-                    math.sqrt(2.0),
-                    opts.alternative,
-                    listwise_vars,
-                )
-                rob_curves: dict[str, dict[str, Any]] = {
-                    "Wide (r = 1)": {
-                        "n": seq_wide["n"].to_list(),
-                        "bf10": seq_wide["bf10"].to_list(),
-                        "log_bf10": seq_wide["log_bf10"].to_list(),
-                    },
-                    "Ultrawide (r = √2)": {
-                        "n": seq_ultra["n"].to_list(),
-                        "bf10": seq_ultra["bf10"].to_list(),
-                        "log_bf10": seq_ultra["log_bf10"].to_list(),
-                    },
+            rob_curves = (
+                {
+                    "Wide (r = 1)": compute_sequential_curve(
+                        var_sub,
+                        split.var,
+                        opts.group,
+                        split.level1,
+                        split.level2,
+                        1.0,
+                        opts.alternative,
+                        listwise_vars,
+                    ),
+                    "Ultrawide (r = √2)": compute_sequential_curve(
+                        var_sub,
+                        split.var,
+                        opts.group,
+                        split.level1,
+                        split.level2,
+                        math.sqrt(2.0),
+                        opts.alternative,
+                        listwise_vars,
+                    ),
                 }
-                chart = jg.bf_sequential(
-                    seq["n"].to_numpy(),
-                    seq["bf10"].to_numpy(),
-                    log_bf10=seq["log_bf10"].to_numpy() if "log_bf10" in seq.columns else None,
-                    hypothesis=opts.alternative,
-                    bf_type=opts.bf_type,
-                    robustness_curves=rob_curves,
-                    width=480,
-                    height=320,
-                )
-            else:
-                chart = jg.bf_sequential(
-                    seq["n"].to_numpy(),
-                    seq["bf10"].to_numpy(),
-                    log_bf10=seq["log_bf10"].to_numpy() if "log_bf10" in seq.columns else None,
-                    hypothesis=opts.alternative,
-                    bf_type=opts.bf_type,
-                    width=480,
-                    height=320,
-                )
+                if opts.bf_sequential_plot_robustness
+                else None
+            )
+            chart = jbayes.build_sequential_chart(
+                seq,
+                hypothesis=opts.alternative,
+                bf_type=opts.bf_type,
+                robustness_curves=rob_curves,
+                width=480,
+                height=320,
+            )
             report.plot(
                 f"plots/sequential/{split.var}",
                 f"Sequential Analysis — {disp_var}",

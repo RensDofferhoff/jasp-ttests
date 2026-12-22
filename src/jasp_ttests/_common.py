@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from scipy import optimize, stats
 
 import jasp
+import jasp_bayes as jbayes
 import jasp_graphs as jg
 
 Alternative = Literal["two-sided", "greater", "less"]
@@ -22,13 +23,7 @@ NaAction = Literal["perDependent", "perVariable", "listwise"]
 
 
 def import_jaspbayes() -> Any:
-    try:
-        import jaspbayes_rs as jb  # type: ignore[import-not-found]
-    except ImportError as exc:
-        raise RuntimeError(
-            "jaspbayes_rs is required for Bayesian T-Tests."
-        ) from exc
-    return jb
+    return jbayes.import_jaspbayes("Bayesian T-Tests")
 
 
 def unwrap_qml(val: Any) -> Any:
@@ -108,16 +103,7 @@ def apply_aliases(data: dict[str, Any], mapping: dict[str, str]) -> dict[str, An
 # ── Classical Statistical Helpers ────────────────────────────────────────────
 
 
-def vovk_sellke_mpr(p: float) -> float:
-    """Vovk-Sellke Maximum p-Ratio: 1 / (-e * p * ln(p)) for p < 1/e, else 1.0."""
-    if not math.isfinite(p) or p < 0.0:
-        return float("nan")
-    if p == 0.0:
-        return float("inf")
-    inv_e = 1.0 / math.e
-    if p >= inv_e:
-        return 1.0
-    return 1.0 / (-math.e * p * math.log(p))
+vovk_sellke_mpr = jbayes.vovk_sellke_mpr
 
 
 def hedges_j(df: float) -> float:
@@ -1165,13 +1151,11 @@ def compute_robustness_curve_generic(
 ) -> pl.DataFrame:
     """Sweep Cauchy prior width r in [0.0005, max(1.5, user_rscale)] (400+ pts) using parallel Rust `jaspbayes_rs`."""
     jb = import_jaspbayes()
-    grid = np.unique(
-        np.concatenate(
-            [
-                np.linspace(0.0005, max(1.5, user_rscale), 400),
-                [user_rscale, math.sqrt(2.0) / 2.0, 1.0, math.sqrt(2.0)],
-            ]
-        )
+    grid = jbayes.make_prior_width_grid(
+        0.0005,
+        1.5,
+        400,
+        include_points=(user_rscale, math.sqrt(2.0) / 2.0, 1.0, math.sqrt(2.0)),
     )
     res = jb.robustness_curve(
         t_stat, n1, n2, r_values=grid.tolist(), alternative=alternative
@@ -1203,25 +1187,14 @@ def build_sequential_robustness_chart(
     """Sequential analysis plot with User, Wide (r=1), Ultrawide (r=sqrt(2)) via `jg.bf_sequential`."""
     del user_rscale  # jg.bf_sequential uses canonical "User prior" label matching R jg_bf_sequential
     n_list = [int(v) for v in np.asarray(n).tolist()]
-    rob_curves: dict[str, dict[str, Sequence[float] | Sequence[int] | np.ndarray | None]] = {
-        "Wide (r = 1)": {
-            "n": n_list,
-            "bf10": [float(v) for v in np.asarray(wide_bf10).tolist()],
-            "log_bf10": [float(v) for v in np.asarray(wide_log_bf10).tolist()],
-        },
-        "Ultrawide (r = √2)": {
-            "n": n_list,
-            "bf10": [float(v) for v in np.asarray(ultrawide_bf10).tolist()],
-            "log_bf10": [float(v) for v in np.asarray(ultrawide_log_bf10).tolist()],
-        },
-    }
-    return jg.bf_sequential(
-        n_list,
-        user_bf10,
-        log_bf10=user_log_bf10,
+    return jbayes.build_sequential_chart(
+        {"n": n_list, "bf10": user_bf10, "log_bf10": user_log_bf10},
         hypothesis=hypothesis,
         bf_type=bf_type,
-        robustness_curves=rob_curves,
+        robustness_curves={
+            "Wide (r = 1)": {"n": n_list, "bf10": wide_bf10, "log_bf10": wide_log_bf10},
+            "Ultrawide (r = √2)": {"n": n_list, "bf10": ultrawide_bf10, "log_bf10": ultrawide_log_bf10},
+        },
         show_pizza=True,
         width=width,
         height=height,
