@@ -48,8 +48,8 @@ _import_jaspbayes = import_jaspbayes
 class BayesianTTestIndependentOptions(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
-    dependent: list[str] = Field(default_factory=list)
-    group: str = ""
+    dependent: list[str] = jasp.Vars()
+    group: str = jasp.Var(min_levels=2, max_levels=2)
     test_type: BayesTestType = Field(default="student", alias="test")
     alternative: Alternative = "two-sided"
     bf_type: jg.BFType = Field(default="BF10", alias="bayesFactorType")
@@ -340,8 +340,11 @@ def ttest_bayesian_independent(
     group_levels = ordered_group_levels(raw_grp, opts.group)
     if len(group_levels) != 2:
         labels = [lbl for _, lbl in group_levels]
-        raise ValueError(
-            f"Grouping variable '{disp_group}' must have exactly 2 levels (found {len(group_levels)}: {labels})"
+        raise jasp.OptionValidationError(
+            f"Grouping variable '{disp_group}' must have exactly 2 levels (found {len(group_levels)}: {labels})",
+            option="group",
+            variable=disp_group,
+            code="min_levels" if len(group_levels) < 2 else "max_levels",
         )
     (raw_l1, g1_lbl), (raw_l2, g2_lbl) = group_levels
 

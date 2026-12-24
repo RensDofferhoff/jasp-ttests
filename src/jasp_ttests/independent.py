@@ -46,8 +46,8 @@ _normalize_ci_level = normalize_ci_level
 class TTestIndependentOptions(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
-    dependent: list[str] = Field(default_factory=list)
-    group: str = ""
+    dependent: list[str] = jasp.Vars()
+    group: str = jasp.Var(min_levels=2, max_levels=2)
     student: bool = False
     welch: bool = True
     mann_whitney: bool = Field(default=False, alias="mannWhitneyU")
@@ -173,8 +173,11 @@ def _check_group_levels(raw: pl.DataFrame, group: str) -> list[tuple[Any, str]]:
     levels = ordered_group_levels(raw, group)
     if len(levels) != 2:
         labels = [lbl for _, lbl in levels]
-        raise ValueError(
-            f"Grouping variable '{group}' must have exactly 2 levels (found {len(levels)}: {labels})"
+        raise jasp.OptionValidationError(
+            f"Grouping variable '{group}' must have exactly 2 levels (found {len(levels)}: {labels})",
+            option="group",
+            variable=group,
+            code="min_levels" if len(levels) < 2 else "max_levels",
         )
     return levels
 
@@ -636,8 +639,11 @@ def ttest_independent(data: jasp.Dataset, opts: TTestIndependentOptions) -> jasp
     group_levels = ordered_group_levels(raw_full, opts.group)
     if len(group_levels) != 2:
         labels = [lbl for _, lbl in group_levels]
-        raise ValueError(
-            f"Grouping variable '{disp_group}' must have exactly 2 levels (found {len(group_levels)}: {labels})"
+        raise jasp.OptionValidationError(
+            f"Grouping variable '{disp_group}' must have exactly 2 levels (found {len(group_levels)}: {labels})",
+            option="group",
+            variable=disp_group,
+            code="min_levels" if len(group_levels) < 2 else "max_levels",
         )
     (raw_l1, g1_lbl), (raw_l2, g2_lbl) = group_levels
 

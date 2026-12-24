@@ -210,13 +210,15 @@ def test_classical_independent_ttest_matches_scipy_and_caches_per_column(
 def test_classical_ttest_rejects_invalid_group_shapes(
     jasp_run: Callable[..., Any],
 ) -> None:
-    # Wrong number of grouping levels (e.g. 3 levels) rejects at analysis level
-    with pytest.raises(ValueError, match="exactly 2 levels"):
+    # Wrong number of grouping levels (e.g. 3 levels) rejects declaratively with OptionValidationError
+    with pytest.raises(jasp.OptionValidationError) as exc_info:
         jasp_run(
             ttest_independent,
             {"Score": [1.0, 2.0, 3.0], "Group": ["A", "B", "C"]},
             {"dependent": ["Score"], "group": "Group"},
         )
+    assert exc_info.value.errors[0].option == "group"
+    assert exc_info.value.errors[0].code == "max_levels"
 
     # Per-variable < 2 observations per group isolates into NaN row + footnote (matching R upstream)
     for bad_data in (
@@ -485,4 +487,66 @@ def test_ttest_raincloud_limit_skips_plot_without_failing_main_table(tmp_path: P
     assert rc.limitInfo.actual == n
     assert rc.limitInfo.limit == 50_000
     assert rc.limitInfo.overridable is True
+
+
+def test_independent_ttest_filtered_enum_group_and_option_validation_error(
+    jasp_run: Callable[..., Any],
+) -> None:
+    """5-declared-level Enum with 2 observed levels passes; 3 or 1 observed levels raise OptionValidationError."""
+    enum5 = pl.Enum(["L1", "L2", "L3", "L4", "L5"])
+    df_filtered_2 = pl.DataFrame(
+        {
+            "Score": [10.0, 11.0, 9.5, 10.5, 14.0, 15.0, 13.5, 14.5],
+            "Group": pl.Series(
+                "Group",
+                ["L4", "L4", "L4", "L4", "L2", "L2", "L2", "L2"],
+                dtype=enum5,
+            ),
+        }
+    )
+
+    res_cls = jasp_run(
+        ttest_independent,
+        df_filtered_2,
+        {"dependent": ["Score"], "group": "Group", "descriptives": True},
+    )
+    assert math.isfinite(float(res_cls.table("ttest_main").rows[0]["stat"]))
+    assert [r["group"] for r in res_cls.table("descriptives").rows] == ["L2", "L4"]
+
+    if pytest.importorskip("jaspbayes_rs"):
+        res_bayes = jasp_run(
+            ttest_bayesian_independent,
+            df_filtered_2,
+            {"dependent": ["Score"], "group": "Group", "descriptives": True},
+        )
+        assert math.isfinite(float(res_bayes.table("bayesian_ttest_main").rows[0]["bf"]))
+        assert [r["group"] for r in res_bayes.table("descriptives").rows] == ["L2", "L4"]
+
+    # 3 observed levels -> OptionValidationError(option="group", code="max_levels")
+    df_3 = pl.DataFrame(
+        {
+            "Score": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            "Group": pl.Series("Group", ["L1", "L1", "L2", "L2", "L3", "L3"], dtype=enum5),
+        }
+    )
+    for fn in (ttest_independent, ttest_bayesian_independent):
+        with pytest.raises(jasp.OptionValidationError) as exc_max:
+            jasp_run(fn, df_3, {"dependent": ["Score"], "group": "Group"})
+        assert len(exc_max.value.errors) == 1
+        assert exc_max.value.errors[0].option == "group"
+        assert exc_max.value.errors[0].code == "max_levels"
+
+    # 1 observed level (even inside a 5-level Enum) -> OptionValidationError(option="group", code="min_levels")
+    df_1 = pl.DataFrame(
+        {
+            "Score": [1.0, 2.0, 3.0, 4.0],
+            "Group": pl.Series("Group", ["L2", "L2", "L2", "L2"], dtype=enum5),
+        }
+    )
+    for fn in (ttest_independent, ttest_bayesian_independent):
+        with pytest.raises(jasp.OptionValidationError) as exc_min:
+            jasp_run(fn, df_1, {"dependent": ["Score"], "group": "Group"})
+        assert len(exc_min.value.errors) == 1
+        assert exc_min.value.errors[0].option == "group"
+        assert exc_min.value.errors[0].code == "min_levels"
 

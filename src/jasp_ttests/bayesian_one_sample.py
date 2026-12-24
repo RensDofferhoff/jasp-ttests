@@ -43,7 +43,7 @@ BayesOneSampleTestType = Literal["student", "wilcoxon"]
 class BayesianTTestOneSampleOptions(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
-    dependent: list[str] = Field(default_factory=list)
+    dependent: list[str] = jasp.Vars()
     test_value: float = Field(default=0.0, alias="testValue")
     standardized_effect_size: bool = Field(default=True, alias="standardizedEffectSize")
     test_type: BayesOneSampleTestType = Field(default="student", alias="test")

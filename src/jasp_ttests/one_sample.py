@@ -38,7 +38,7 @@ from ._common import (
 class TTestOneSampleOptions(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
-    dependent: list[str] = Field(default_factory=list)
+    dependent: list[str] = jasp.Vars()
     test_value: float = Field(default=0.0, alias="testValue")
     student: bool = True
     wilcoxon: bool = False
