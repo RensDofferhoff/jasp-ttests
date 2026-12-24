@@ -500,8 +500,7 @@ def test_worker_e2e_dispatch_all_six_analyses(tmp_path: Path) -> None:
     assert "jaspTTestsNeo" in mods
 
     df = _make_full_df()
-    arrow_path = tmp_path / "ttests.arrow"
-    df.write_ipc(arrow_path)
+    ds = jasp.Dataset.from_polars(df, tmp_path / "ttests.json", dataset_id="ds-1")
 
     requests = [
         ("TTestIndependentSamples", {"dependent": ["Score"], "group": "Group", "student": True}),
@@ -516,7 +515,7 @@ def test_worker_e2e_dispatch_all_six_analyses(tmp_path: Path) -> None:
             "work_id": f"w_{i}",
             "revision": 1,
             "output_dir": str(tmp_path / f"out_{i}"),
-            "view_refs": [{"dataset_id": "ds-1", "view_id": "v-1", "path": str(arrow_path)}],
+            "view_refs": [{"dataset_id": "ds-1", "view_id": "v-1", "path": str(ds.path)}],
             "payload": {
                 "module": "jaspTTestsNeo",
                 "analysis": analysis_name,
@@ -541,9 +540,7 @@ def test_classic_jasp_22_case_oracle_parity(tmp_path: Path) -> None:
     csv_path = repo_root / "r/modules/jaspTTestsNg/tests/testthat/fixtures/debug.csv"
     oracle = json.loads(oracle_path.read_text())
     df_debug = pl.read_csv(csv_path)
-    arrow_p = tmp_path / "debug.arrow"
-    df_debug.write_ipc(arrow_p)
-    ds_debug = jasp.Dataset(arrow_p)
+    ds_debug = jasp.Dataset.from_polars(df_debug, tmp_path / "debug.json", dataset_id="debug")
 
     def _as_num(v: Any) -> float:
         if v is None or v == "" or v == {} or v == []:
