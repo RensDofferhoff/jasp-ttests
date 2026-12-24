@@ -641,6 +641,22 @@ def ttest_bayesian_independent(
                 chart,
                 width=480,
                 height=380,
+                export={
+                    "variable": disp_var,
+                    "bfType": opts.bf_type,
+                    "bf10": res.bf10,
+                    "bf01": res.bf01,
+                    "logBF10": res.log_bf10,
+                    "medianDelta": post.median,
+                    "ciLow": post.ci_lower,
+                    "ciHigh": post.ci_upper,
+                    "ciLevel": opts.prior_and_posterior_plot_ci_level,
+                    "priorWidth": opts.prior_scale,
+                    "priorType": opts.prior_type,
+                    "alternative": opts.alternative,
+                    "priorAtZero": post.prior_at_zero,
+                    "posteriorAtZero": post.posterior_at_zero,
+                },
             )
 
     if supports_default_plots and opts.bf_robustness_plot:
@@ -661,12 +677,59 @@ def ttest_bayesian_independent(
                 width=480,
                 height=320,
             )
+            r_arr = curve["rscale"].to_numpy()
+            bf10_arr = curve["bf10"].to_numpy()
+            log_arr = curve["log_bf10"].to_numpy()
+
+            def _rob_bf_at(target_r: float) -> float:
+                idx = int(np.argmin(np.abs(r_arr - target_r)))
+                return float(
+                    jg.bf_display_value(
+                        float(bf10_arr[idx]),
+                        opts.bf_type,
+                        log_bf10=float(log_arr[idx]),
+                    )
+                )
+
+            finite_idx = np.flatnonzero(np.isfinite(log_arr))
+            if finite_idx.size > 0:
+                rel_best = (
+                    int(np.argmin(log_arr[finite_idx]))
+                    if opts.bf_type == "BF01"
+                    else int(np.argmax(log_arr[finite_idx]))
+                )
+                best_idx = int(finite_idx[rel_best])
+            else:
+                best_idx = 0
+            max_bf_r = float(r_arr[best_idx])
+            max_bf_val = float(
+                jg.bf_display_value(
+                    float(bf10_arr[best_idx]),
+                    opts.bf_type,
+                    log_bf10=float(log_arr[best_idx]),
+                )
+            )
+            user_bf_val = float(
+                jg.bf_display_value(res.bf10, opts.bf_type, log_bf10=res.log_bf10)
+            )
             report.plot(
                 f"plots/robustness/{split.var}",
                 f"Bayes Factor Robustness Check — {disp_var}",
                 chart,
                 width=480,
                 height=400,
+                export={
+                    "variable": disp_var,
+                    "bfType": opts.bf_type,
+                    "alternative": opts.alternative,
+                    "userPriorWidth": opts.prior_scale,
+                    "userPriorBF": user_bf_val,
+                    "maxBF": max_bf_val,
+                    "maxBFPriorWidth": max_bf_r,
+                    "mediumPriorBF": _rob_bf_at(math.sqrt(2.0) / 2.0),
+                    "widePriorBF": _rob_bf_at(1.0),
+                    "ultrawidePriorBF": _rob_bf_at(math.sqrt(2.0)),
+                },
             )
 
     if supports_default_plots and opts.bf_sequential_plot:
@@ -718,12 +781,53 @@ def ttest_bayesian_independent(
                 width=480,
                 height=320,
             )
+            seq_bf10_list = [float(v) for v in seq["bf10"].to_list()]
+            seq_log_list = [float(v) for v in seq["log_bf10"].to_list()]
+            final_bf_val = float(
+                jg.bf_display_value(
+                    seq_bf10_list[-1],
+                    opts.bf_type,
+                    log_bf10=seq_log_list[-1],
+                )
+            )
+            seq_export: dict[str, Any] = {
+                "variable": disp_var,
+                "bfType": opts.bf_type,
+                "alternative": opts.alternative,
+                "priorWidth": opts.prior_scale,
+                "finalBF": final_bf_val,
+                "finalBF10": seq_bf10_list[-1],
+                "nObs": int(seq["n"][-1]),
+                "nPoints": int(seq.height),
+            }
+            if len(seq_bf10_list) <= 250:
+                seq_export["bf10Sequential"] = seq_bf10_list
+            if rob_curves:
+                wide_seq = rob_curves.get("Wide (r = 1)")
+                ultra_seq = rob_curves.get("Ultrawide (r = √2)")
+                if wide_seq is not None and wide_seq.height > 0:
+                    seq_export["wideFinalBF"] = float(
+                        jg.bf_display_value(
+                            float(wide_seq["bf10"][-1]),
+                            opts.bf_type,
+                            log_bf10=float(wide_seq["log_bf10"][-1]),
+                        )
+                    )
+                if ultra_seq is not None and ultra_seq.height > 0:
+                    seq_export["ultrawideFinalBF"] = float(
+                        jg.bf_display_value(
+                            float(ultra_seq["bf10"][-1]),
+                            opts.bf_type,
+                            log_bf10=float(ultra_seq["log_bf10"][-1]),
+                        )
+                    )
             report.plot(
                 f"plots/sequential/{split.var}",
                 f"Sequential Analysis — {disp_var}",
                 chart,
                 width=480,
                 height=400,
+                export=seq_export,
             )
 
     if opts.descriptives_plot:

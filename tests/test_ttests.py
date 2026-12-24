@@ -13,7 +13,7 @@ from hypothesis import strategies as st
 from scipy import stats
 
 import jasp
-from jasp.results import TableNode, VegaLitePlotNode
+from jasp.results import DataNode, TableNode, VegaLitePlotNode
 from jasp_ttests import (
     BayesianTTestIndependentOptions,
     TTestIndependentOptions,
@@ -153,6 +153,7 @@ def test_classical_independent_ttest_matches_scipy_and_caches_per_column(
         "descriptives",
         "plots/descriptives/Score",
         "plots/raincloud/Score",
+        "summary",
     }
 
     x = df.filter(pl.col("Group") == "Control")["Score"].to_numpy()
@@ -549,4 +550,131 @@ def test_independent_ttest_filtered_enum_group_and_option_validation_error(
         assert len(exc_min.value.errors) == 1
         assert exc_min.value.errors[0].option == "group"
         assert exc_min.value.errors[0].code == "min_levels"
+
+
+def test_bayesian_independent_plot_exports_and_d11_hygiene(
+    jasp_run: Callable[..., Any],
+) -> None:
+    """Bayesian independent plots attach machine-readable `export` summaries with zero D11 leaks."""
+    pytest.importorskip("jaspbayes_rs")
+    df = _make_sample_df().rename({"Score": "Final Score (%)", "Group": "Study Group"})
+    opts = BayesianTTestIndependentOptions(
+        dependent=["Final Score (%)"],
+        group="Study Group",
+        test_type="student",
+        bf_type="BF10",
+        prior_type="default",
+        prior_scale=math.sqrt(2.0) / 2.0,
+        prior_and_posterior_plot=True,
+        prior_and_posterior_plot_ci_level=0.95,
+        bf_robustness_plot=True,
+        bf_sequential_plot=True,
+        bf_sequential_plot_robustness=True,
+    )
+
+    res = jasp_run(ttest_bayesian_independent, df, opts, encoded=True)
+    jasp.testing.assert_no_leaked_tokens(res.document, check_ids=True)
+
+    main_bf = float(res.table("bayesian_ttest_main").rows[0]["bf"])
+
+    pp_plot = next(n for n in res.document.nodes if n.id.startswith("plots/prior_posterior/"))
+    assert isinstance(pp_plot, VegaLitePlotNode)
+    assert pp_plot.export is not None
+    assert pp_plot.export["variable"] == "Final Score (%)"
+    assert pp_plot.export["bfType"] == "BF10"
+    assert pp_plot.export["bf10"] == pytest.approx(main_bf, rel=1e-12)
+    assert pp_plot.export["bf01"] == pytest.approx(1.0 / main_bf, rel=1e-12)
+    assert pp_plot.export["ciLow"] < pp_plot.export["medianDelta"] < pp_plot.export["ciHigh"]
+    assert pp_plot.export["ciLevel"] == pytest.approx(0.95)
+    assert pp_plot.export["priorWidth"] == pytest.approx(math.sqrt(2.0) / 2.0)
+
+    rob_plot = next(n for n in res.document.nodes if n.id.startswith("plots/robustness/"))
+    assert isinstance(rob_plot, VegaLitePlotNode)
+    assert rob_plot.export is not None
+    assert rob_plot.export["variable"] == "Final Score (%)"
+    assert rob_plot.export["bfType"] == "BF10"
+    assert rob_plot.export["userPriorWidth"] == pytest.approx(math.sqrt(2.0) / 2.0)
+    assert rob_plot.export["userPriorBF"] == pytest.approx(main_bf, rel=1e-12)
+    assert rob_plot.export["mediumPriorBF"] == pytest.approx(main_bf, rel=1e-9)
+    assert rob_plot.export["maxBF"] >= rob_plot.export["userPriorBF"] - 1e-12
+    assert 0.0005 <= rob_plot.export["maxBFPriorWidth"] <= 1.5
+    assert rob_plot.export["widePriorBF"] > 0.0
+    assert rob_plot.export["ultrawidePriorBF"] > 0.0
+
+    seq_plot = next(n for n in res.document.nodes if n.id.startswith("plots/sequential/"))
+    assert isinstance(seq_plot, VegaLitePlotNode)
+    assert seq_plot.export is not None
+    assert seq_plot.export["variable"] == "Final Score (%)"
+    assert seq_plot.export["bfType"] == "BF10"
+    assert seq_plot.export["priorWidth"] == pytest.approx(math.sqrt(2.0) / 2.0)
+    assert seq_plot.export["nObs"] == 50
+    assert seq_plot.export["finalBF"] == pytest.approx(main_bf, rel=1e-6)
+    assert isinstance(seq_plot.export["bf10Sequential"], list)
+    assert len(seq_plot.export["bf10Sequential"]) == seq_plot.export["nPoints"]
+    assert seq_plot.export["wideFinalBF"] > 0.0
+    assert seq_plot.export["ultrawideFinalBF"] > 0.0
+
+    # BF01 mode flips userPriorBF / maxBF consistently
+    opts_01 = opts.model_copy(update={"bf_type": "BF01", "bf_sequential_plot": False})
+    res_01 = jasp_run(ttest_bayesian_independent, df, opts_01, encoded=True)
+    rob_01 = next(n for n in res_01.document.nodes if n.id.startswith("plots/robustness/"))
+    assert rob_01.export is not None
+    assert rob_01.export["bfType"] == "BF01"
+    assert rob_01.export["userPriorBF"] == pytest.approx(1.0 / main_bf, rel=1e-12)
+    assert rob_01.export["maxBF"] >= rob_01.export["userPriorBF"] - 1e-12
+
+
+def test_independent_ttest_summary_data_node_and_d11_hygiene(
+    jasp_run: Callable[..., Any],
+) -> None:
+    """Classical independent t-test emits a clean invisible `summary` DataNode with assumption checks."""
+    df = _make_sample_df().rename({"Score": "Outcome (%)", "Group": "Condition Name"})
+
+    # 1. With normality & equality of variances enabled + D11 encoded columns
+    res = jasp_run(
+        ttest_independent,
+        df,
+        TTestIndependentOptions(
+            dependent=["Outcome (%)"],
+            group="Condition Name",
+            student=True,
+            welch=True,
+            normality_test=True,
+            equality_of_variances=True,
+            equality_of_variances_type="brownForsythe",
+        ),
+        encoded=True,
+    )
+    jasp.testing.assert_no_leaked_tokens(res.document, check_ids=True)
+
+    summary = res.data("summary")
+    assert isinstance(summary, DataNode)
+    assert summary.type == "data"
+    assert summary.data["dependentVariables"] == ["Outcome (%)"]
+    assert summary.data["groupingVariable"] == "Condition Name"
+    # Encoded v3 dictionary preserves exact factor level order (Treatment first in _make_sample_df)
+    assert summary.data["groupLevels"] == ["Treatment", "Control"]
+    assert summary.data["alternative"] == "two-sided"
+    assert summary.data["testsRun"] == ["Student", "Welch"]
+
+    norm_p = float(res.table("assumptions/normality").rows[0]["p"])
+    eq_p = float(res.table("assumptions/equality_of_variances").rows[0]["p"])
+    assert summary.data["normalityPValues"] == {"Outcome (%)": pytest.approx(norm_p, rel=1e-12)}
+    assert summary.data["normalityViolated"] is (norm_p < 0.05)
+    assert summary.data["equalityTestType"] == "brownForsythe"
+    assert summary.data["equalityPValues"] == {"Outcome (%)": pytest.approx(eq_p, rel=1e-12)}
+    assert summary.data["equalityViolated"] is True  # _make_sample_df has unequal variances
+
+    # 2. Without assumptions enabled: assumption keys omitted cleanly
+    res_basic = jasp_run(
+        ttest_independent,
+        df,
+        TTestIndependentOptions(dependent=["Outcome (%)"], group="Condition Name"),
+        encoded=True,
+    )
+    basic_summary = res_basic.data("summary")
+    assert basic_summary.data["testsRun"] == ["Welch"]
+    assert "normalityPValues" not in basic_summary.data
+    assert "equalityPValues" not in basic_summary.data
+    jasp.testing.assert_no_leaked_tokens(res_basic.document, check_ids=True)
 

@@ -1145,4 +1145,41 @@ def ttest_independent(data: jasp.Dataset, opts: TTestIndependentOptions) -> jasp
                     height=320,
                 )
 
+    tests_run = [
+        name
+        for enabled, name in (
+            (opts.student, "Student"),
+            (opts.welch, "Welch"),
+            (opts.mann_whitney, "Mann-Whitney"),
+        )
+        if enabled
+    ]
+    summary_data: dict[str, Any] = {
+        "dependentVariables": [data.display_name(v) for v in opts.dependent],
+        "groupingVariable": disp_group,
+        "groupLevels": [g1_lbl, g2_lbl],
+        "alternative": opts.alternative,
+        "testsRun": tests_run,
+    }
+    if opts.normality_test:
+        norm_p_values = {str(r["var"]): r["p"] for r in norm_rows}
+        summary_data["normalityPValues"] = norm_p_values
+        summary_data["normalityViolated"] = any(
+            isinstance(r["p"], (int, float))
+            and math.isfinite(float(r["p"]))
+            and float(r["p"]) < 0.05
+            for r in norm_rows
+        )
+    if opts.equality_of_variances:
+        eq_p_values = {str(r["var"]): r["p"] for r in eq_rows}
+        summary_data["equalityTestType"] = opts.equality_of_variances_type
+        summary_data["equalityPValues"] = eq_p_values
+        summary_data["equalityViolated"] = any(
+            isinstance(r["p"], (int, float))
+            and math.isfinite(float(r["p"]))
+            and float(r["p"]) < 0.05
+            for r in eq_rows
+        )
+    report.data("summary", summary_data, title="Analysis Summary")
+
     return report
